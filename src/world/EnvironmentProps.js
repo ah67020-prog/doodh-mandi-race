@@ -1,0 +1,1121 @@
+import * as THREE from 'three';
+import { ZONES } from './TrackBuilder.js';
+import { getCanopyShadeTexture, getRectBaseAOTexture } from '../vfx/ContactAO.js';
+import {
+  WIND_UNIFORM,
+  applyWindSwayMaterial,
+  mergeSimpleGeometries,
+  createNeemFoliageTexture,
+  createPalmFrondTexture,
+  createScrubGrassTexture,
+  createAwningTexture,
+  createCorrugatedTinTexture,
+  createBazaarSignTextures,
+  buildNeemTreeGeometries,
+  buildDatePalmGeometries,
+  buildScrubGrassGeometry,
+} from './KarachiPropsFactory.js';
+
+/**
+ * Realism Upgrade 11/12 — Authentic Instanced Karachi Roadside Environment (<45 draw calls total):
+ * - Alpha-cutout multi-card Neem, Keekar & Date Palm trees with vertex-shader wind sway + dry scrub grass tufts
+ * - Zone 1 (Cattle Colony): Real F:\Blender Barra farms, brick-and-mud tabela walls, stacked golden silage boris,
+ *   bamboo fodder sheds, water troughs (khurlis), wooden fences, and grazing real buffaloes & cows
+ * - Zone 2 (Flooded Malir Canal): Date palms, bridge parapets, guard bollards
+ * - Zone 3 (Karachi Bazaar & Highway): Weathered concrete shopfronts, rusted corrugated tin roofs, colorful striped
+ *   cloth awnings, painted Urdu/English Doodh & Chai Dhaba signboards, wooden charpais outside tea stalls,
+ *   concrete utility poles with 3-strand sagging black catenary overhead wires & green Pakistani highway gantries.
+ */
+export class EnvironmentProps {
+  constructor(engine, track) {
+    this.engine = engine;
+    this.track = track;
+    this.group = new THREE.Group();
+    this.group.name = 'KarachiEnvironmentProps';
+  }
+
+  update(dt) {
+    WIND_UNIFORM.value += dt;
+  }
+
+  async populate(sketchfab = null) {
+    const [barraGltf, buffGltf, cowGltf] = await Promise.all([
+      this.engine.loadGLB('/assets/models/props/barra_farm.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/props/real_buffalo.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/props/real_cow.glb').catch(() => null),
+    ]);
+
+    // Batched AO matrices -> ONLY 2 draw calls for ALL ground contact shadows across the entire 2.6km map!
+    this._canopyAoSpots = [];
+    this._rectAoSpots = [];
+
+    // Shared weathered textures
+    this._tinTex = createCorrugatedTinTexture();
+    this._awningTex = createAwningTexture();
+    this._brickAlbedo = this.engine.loadTexture('/assets/textures/brick_albedo.jpg', 2, 2, true);
+    this._brickNormal = this.engine.loadTexture('/assets/textures/brick_normal.jpg', 2, 2, false);
+    this._brickRough = this.engine.loadTexture('/assets/textures/brick_roughness.jpg', 2, 2, false);
+    this._brickAo = this.engine.loadTexture('/assets/textures/brick_ao.jpg', 2, 2, false);
+
+    // 1. Zone 1: Cattle Colony Dairy Farms (Hero Barra Farms + Instanced Tabela Walls, Sheds, Boris, Troughs & Herds)
+    this.buildZone1DairyFarms(barraGltf?.scene || null);
+    this.buildRoadsideBuffaloHerds(buffGltf?.scene || null, cowGltf?.scene || null);
+    this.buildFarmWoodenFences();
+
+    // 2. Zone 2: Flooded Malir Canal Crossing
+    this.buildCanalBridgeWalls();
+    this.buildCanalGuardBollards();
+
+    // 3. Zone 3: Authentic Karachi Bazaar & Highway (All Instanced!)
+    this.buildKarachiBazaarShopfronts();
+    this.buildBazaarBuildings();
+    this.buildBazaarBunting();
+    this.buildHighwayStreetlamps();
+    this.buildKarachiHighwayGantries();
+
+    // 4. Concrete Electric Poles + 3-Strand Sagging Black Catenary Overhead Wires (3 draw calls total!)
+    this.buildUtilityPolesAndCatenaryWires();
+
+    // 5. Realistic Alpha-Cutout Multi-Card Foliage (Neem/Keekar, Date Palms & Dry Scrub Grass with Wind Sway!)
+    this.buildRealisticFoliage();
+
+    // 5.5. Full Sketchfab Asset World Integration (EVERY PROP_NATURE, PROP_BUILDING_SHOP & PROP_ROAD_DETAIL!)
+    if (sketchfab) {
+      this.buildSketchfabWorldProps(sketchfab);
+    }
+
+    // 6. Flush all accumulated Ground Contact AO shadows into just 2 InstancedMeshes!
+    this.flushGroundAO();
+  }
+
+  /**
+   * Distributes EVERY normalized Sketchfab building, nature tree/boulder & road detail prop
+   * cleanly across Zones 1, 2 & 3 (with grounded contact AO and zero road obstructions).
+   */
+  buildSketchfabWorldProps(sketchfab) {
+    const placeSketchfab = (item, u, side, extraLat, extraYaw = 0, scale = 1.0, yOff = -0.04, isCanopy = false) => {
+      const f = this.track.getFrameAt(u);
+      const clone = item.scene.clone(true);
+      const lat = side * (this.track.roadHalfWidth + extraLat);
+      const p = f.pos.clone().addScaledVector(f.right, lat);
+      const yaw = Math.atan2(f.tangent.x, f.tangent.z) + extraYaw;
+      clone.position.set(p.x, f.pos.y + yOff, p.z);
+      clone.rotation.y = yaw;
+      clone.scale.setScalar(scale);
+      this.group.add(clone);
+      if (isCanopy) {
+        this.addCanopyAO(p.x, f.pos.y, p.z, scale * 1.15);
+      } else {
+        this.addRectAO(p.x, f.pos.y, p.z, yaw, (item.width || 4) * scale * 1.15, (item.length || 4) * scale * 1.15);
+      }
+    };
+
+    // A. PROP_NATURE (African Olive, Big Old Tree, Rally Hero Tree, Dirt Bank Boulder) across Zones 1 & 2
+    const natureItems = sketchfab.byCategory.PROP_NATURE || [];
+    natureItems.forEach((item, idx) => {
+      const isBoulder = item.file.includes('boulder');
+      const spots = isBoulder
+        ? [
+            { u: 0.048, side: -1, lat: 8.6 },
+            { u: 0.145, side: 1, lat: 10.2 },
+            { u: 0.34, side: -1, lat: 9.8 },
+            { u: 0.44, side: 1, lat: 13.5 },
+            { u: 0.56, side: -1, lat: 13.2 },
+          ]
+        : [
+            { u: 0.036 + idx * 0.022, side: idx % 2 === 0 ? -1 : 1, lat: 9.2 },
+            { u: 0.12 + idx * 0.028, side: idx % 2 === 0 ? 1 : -1, lat: 10.4 },
+            { u: 0.25 + idx * 0.025, side: idx % 2 === 0 ? -1 : 1, lat: 11.0 },
+            { u: 0.41 + idx * 0.035, side: idx % 2 === 0 ? 1 : -1, lat: 14.5 },
+            { u: 0.54 + idx * 0.020, side: idx % 2 === 0 ? -1 : 1, lat: 14.2 },
+          ];
+      for (const s of spots) {
+        placeSketchfab(item, s.u, s.side, s.lat, s.u * 40 + idx, 1.0, -0.06, !isBoulder);
+      }
+    });
+
+    // B. PROP_BUILDING_SHOP (Desert Mud House, Townhouse & 3 Urban Bazaar Buildings) across Zones 1 & 3
+    const buildingItems = sketchfab.byCategory.PROP_BUILDING_SHOP || [];
+    buildingItems.forEach((item, idx) => {
+      const isRural = item.file.includes('mud') || item.file.includes('townhouse');
+      const extraLat = Math.max(10.5, (item.width || 6) * 0.5 + 7.2);
+
+      // Ensure early Zone 1 village + dense Zone 3 Karachi Bazaar showcase ALL 5 Sketchfab buildings!
+      if (isRural) {
+        for (const [u, side] of [
+          [0.045 + idx * 0.035, -1],
+          [0.16 + idx * 0.04, 1],
+          [0.29 + idx * 0.03, -1],
+          [0.66 + idx * 0.04, 1],
+        ]) {
+          placeSketchfab(item, u, side, extraLat, side > 0 ? -Math.PI / 2 : Math.PI / 2, 1.0, -0.05, false);
+        }
+      } else {
+        // Urban Bazaar buildings: 1 early roadside outpost + full Zone 3 Karachi Bazaar skyline!
+        for (const [u, side] of [
+          [0.075 + (idx - 2) * 0.028, idx % 2 === 0 ? 1 : -1],
+          [0.645 + (idx - 2) * 0.028, -1],
+          [0.735 + (idx - 2) * 0.028, 1],
+          [0.835 + (idx - 2) * 0.026, -1],
+          [0.925 + (idx - 2) * 0.015, 1],
+        ]) {
+          placeSketchfab(item, Math.min(0.97, u), side, extraLat, side > 0 ? -Math.PI / 2 : Math.PI / 2, 1.0, -0.05, false);
+        }
+      }
+    });
+
+    // C. PROP_ROAD_DETAIL (Pakistani Spectator Character, Cobble Pad, Highway Apron Prop)
+    const detailItems = sketchfab.byCategory.PROP_ROAD_DETAIL || [];
+    detailItems.forEach((item) => {
+      if (item.file.includes('spectator')) {
+        // Pakistani locals cheering along the dairy road, canal banks & Chai Dhabas!
+        for (const [u, side] of [
+          [0.030, -1], [0.046, 1], [0.072, -1], [0.11, 1],
+          [0.42, -1], [0.57, 1], [0.65, -1], [0.76, 1], [0.89, -1],
+        ]) {
+          placeSketchfab(item, u, side, 3.6, side > 0 ? -Math.PI / 2 : Math.PI / 2, 1.0, 0.0, false);
+        }
+      } else if (item.file.includes('cobble')) {
+        // Roadside bazaar courtyard cobble aprons (safely off the asphalt lanes)
+        for (const [u, side] of [[0.062, -1], [0.65, 1], [0.77, -1], [0.88, 1]]) {
+          placeSketchfab(item, u, side, 6.8, 0, 1.0, 0.03, false);
+        }
+      } else {
+        // Highway roadside pullout apron props
+        for (const [u, side] of [[0.095, -1], [0.68, -1], [0.84, 1]]) {
+          placeSketchfab(item, u, side, 12.5, 0, 0.85, 0.02, false);
+        }
+      }
+    });
+  }
+
+  addCanopyAO(x, y, z, scale = 1.0) {
+    this._canopyAoSpots.push({ x, y, z, s: scale });
+  }
+
+  addRectAO(x, y, z, yaw, w, d) {
+    this._rectAoSpots.push({ x, y, z, yaw, w, d });
+  }
+
+  flushGroundAO() {
+    const dummy = new THREE.Object3D();
+
+    if (this._canopyAoSpots.length > 0) {
+      const geo = new THREE.PlaneGeometry(9.2, 9.2);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        map: getCanopyShadeTexture(),
+        transparent: true,
+        opacity: 0.76,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      const inst = new THREE.InstancedMesh(geo, mat, this._canopyAoSpots.length);
+      this._canopyAoSpots.forEach((s, i) => {
+        dummy.position.set(s.x, s.y + 0.055, s.z);
+        dummy.rotation.set(0, i * 0.7, 0);
+        dummy.scale.set(s.s, 1, s.s);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      });
+      this.group.add(inst);
+    }
+
+    if (this._rectAoSpots.length > 0) {
+      const geo = new THREE.PlaneGeometry(1, 1);
+      geo.rotateX(-Math.PI / 2);
+      const mat = new THREE.MeshBasicMaterial({
+        map: getRectBaseAOTexture(),
+        transparent: true,
+        opacity: 0.74,
+        depthWrite: false,
+        polygonOffset: true,
+        polygonOffsetFactor: -2,
+      });
+      const inst = new THREE.InstancedMesh(geo, mat, this._rectAoSpots.length);
+      this._rectAoSpots.forEach((s, i) => {
+        dummy.position.set(s.x, s.y + 0.055, s.z);
+        dummy.rotation.set(0, s.yaw, 0);
+        dummy.scale.set(s.w, 1, s.d);
+        dummy.updateMatrix();
+        inst.setMatrixAt(i, dummy.matrix);
+      });
+      this.group.add(inst);
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // 1. ZONE 1: KARACHI CATTLE COLONY DAIRY FARMS (INSTANCED + HERO BARRA FARM)
+  // ──────────────────────────────────────────────────────────────────────────
+  buildZone1DairyFarms(barraTemplate) {
+    const dummy = new THREE.Object3D();
+
+    // Place 1 Hero real F:\Blender Barra Farm compound near Cattle Colony start (keeps draw calls lean!)
+    if (barraTemplate) {
+      const heroSpots = [{ u: 0.06, side: 1 }];
+      for (const hs of heroSpots) {
+        const f = this.track.getFrameAt(hs.u);
+        const obj = barraTemplate.clone(true);
+        const p = f.pos.clone().addScaledVector(f.right, hs.side * (this.track.roadHalfWidth + 14.5));
+        const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (hs.side > 0 ? -Math.PI / 2 : Math.PI / 2);
+        obj.position.set(p.x, f.pos.y - 0.04, p.z);
+        obj.rotation.y = yaw;
+        obj.traverse((c) => {
+          if (c.isMesh) {
+            const nl = (c.name || '').toLowerCase();
+            c.castShadow = nl.includes('wall') || nl.includes('roof') || nl.includes('buffalo') || nl.includes('cow');
+            c.receiveShadow = true;
+          }
+        });
+        this.group.add(obj);
+        this.addRectAO(p.x, f.pos.y, p.z, yaw, 20.0, 15.5);
+      }
+    }
+
+    // Collect Zone 1 Dairy Tabela compounds (Brick-and-mud walls, bamboo fodder sheds, silage boris, water troughs)
+    const wallSpots = [];
+    const shedSpots = [];
+    const boriSpots = [];
+    const troughSpots = [];
+
+    for (let u = 0.035; u < ZONES.FARMS_DIRT.uEnd - 0.01; u += 0.046) {
+      const side = Math.round(u * 100) % 2 === 0 ? 1 : -1;
+      const f = this.track.getFrameAt(u);
+      const yaw = Math.atan2(f.tangent.x, f.tangent.z);
+      const baseLat = side * (this.track.roadHalfWidth + 11.2);
+      const baseP = f.pos.clone().addScaledVector(f.right, baseLat);
+
+      // Skip overlap right on top of the 2 Hero Barra farms
+      if (barraTemplate && (Math.abs(u - 0.06) < 0.022 || Math.abs(u - 0.23) < 0.022)) continue;
+
+      wallSpots.push({ pos: baseP, yaw, side });
+      shedSpots.push({
+        pos: f.pos.clone().addScaledVector(f.right, baseLat + side * 2.2),
+        yaw,
+      });
+      this.addRectAO(baseP.x, f.pos.y, baseP.z, yaw, 13.0, 14.5);
+
+      // Concrete water trough (khurli) inside yard near fence
+      troughSpots.push({
+        pos: f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 6.8)),
+        yaw,
+      });
+
+      // Pyramid stack of 6 plump golden silage/fodder boris beside the shed
+      const stackAnchor = f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 7.6))
+        .addScaledVector(f.tangent, 4.6);
+      for (let row = 0; row < 2; row++) {
+        const count = row === 0 ? 4 : 2;
+        for (let k = 0; k < count; k++) {
+          const bx = stackAnchor.x + f.tangent.x * ((k - (count - 1) * 0.5) * 0.92);
+          const bz = stackAnchor.z + f.tangent.z * ((k - (count - 1) * 0.5) * 0.92);
+          boriSpots.push({ x: bx, y: f.pos.y + 0.36 + row * 0.62, z: bz, yaw: yaw + (k % 2) * 0.12 });
+        }
+      }
+    }
+
+    // Instanced Brick-and-Mud Tabela Walls (3-sided compound wall merged into 1 geometry)
+    if (wallSpots.length > 0) {
+      const wBack = new THREE.BoxGeometry(0.45, 2.15, 13.0);
+      wBack.translate(4.2, 1.07, 0);
+      const wL = new THREE.BoxGeometry(8.5, 2.0, 0.42);
+      wL.translate(0, 1.0, -6.3);
+      const wR = new THREE.BoxGeometry(8.5, 2.0, 0.42);
+      wR.translate(0, 1.0, 6.3);
+      const wallGeo = mergeSimpleGeometries([wBack, wL, wR]);
+      const wallMat = new THREE.MeshStandardMaterial({
+        color: 0xc29e76,
+        map: this._brickAlbedo,
+        normalMap: this._brickNormal,
+        roughness: 0.96,
+        metalness: 0.0,
+      });
+      const wallInst = new THREE.InstancedMesh(wallGeo, wallMat, wallSpots.length);
+      wallInst.castShadow = true;
+      wallInst.receiveShadow = true;
+      wallSpots.forEach((s, i) => {
+        dummy.position.set(s.pos.x, s.pos.y - 0.05, s.pos.z);
+        dummy.rotation.set(0, s.yaw + (s.side < 0 ? Math.PI : 0), 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        wallInst.setMatrixAt(i, dummy.matrix);
+      });
+      this.group.add(wallInst);
+    }
+
+    // Instanced Bamboo Fodder Sheds (6 bamboo poles + sloped rusted corrugated tin roof = 2 draw calls)
+    if (shedSpots.length > 0) {
+      const poleParts = [];
+      for (const px of [-2.4, 2.4]) {
+        for (const pz of [-4.2, 0, 4.2]) {
+          const p = new THREE.CylinderGeometry(0.08, 0.09, 3.3, 6);
+          p.translate(px, 1.65, pz);
+          poleParts.push(p);
+        }
+      }
+      const bambooGeo = mergeSimpleGeometries(poleParts);
+      const bambooMat = new THREE.MeshStandardMaterial({ color: 0x7c5c39, roughness: 0.94, metalness: 0.0 });
+      const bambooInst = new THREE.InstancedMesh(bambooGeo, bambooMat, shedSpots.length);
+      bambooInst.castShadow = true;
+
+      const roofGeo = new THREE.BoxGeometry(6.2, 0.12, 10.2);
+      roofGeo.rotateZ(0.11);
+      roofGeo.translate(0, 3.35, 0);
+      const roofMat = new THREE.MeshStandardMaterial({
+        map: this._tinTex,
+        roughness: 0.68,
+        metalness: 0.45,
+      });
+      const roofInst = new THREE.InstancedMesh(roofGeo, roofMat, shedSpots.length);
+      roofInst.castShadow = true;
+      roofInst.receiveShadow = true;
+
+      shedSpots.forEach((s, i) => {
+        dummy.position.set(s.pos.x, s.pos.y - 0.05, s.pos.z);
+        dummy.rotation.set(0, s.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        bambooInst.setMatrixAt(i, dummy.matrix);
+        roofInst.setMatrixAt(i, dummy.matrix);
+      });
+      this.group.add(bambooInst, roofInst);
+    }
+
+    // Instanced Stacked Golden Silage Boris (1 draw call)
+    if (boriSpots.length > 0) {
+      const boriGeo = new THREE.BoxGeometry(1.18, 0.66, 0.78);
+      const boriMat = new THREE.MeshStandardMaterial({
+        color: 0xd4a554,
+        roughness: 0.95,
+        metalness: 0.0,
+      });
+      const boriInst = new THREE.InstancedMesh(boriGeo, boriMat, boriSpots.length);
+      boriInst.castShadow = true;
+      boriInst.receiveShadow = true;
+      const col = new THREE.Color();
+      boriSpots.forEach((b, i) => {
+        dummy.position.set(b.x, b.y, b.z);
+        dummy.rotation.set(0, b.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        boriInst.setMatrixAt(i, dummy.matrix);
+        col.setHex(i % 3 === 0 ? 0xd8ac5c : i % 3 === 1 ? 0xc49547 : 0xe0b96e);
+        boriInst.setColorAt(i, col);
+      });
+      boriInst.instanceColor.needsUpdate = true;
+      this.group.add(boriInst);
+    }
+
+    // Instanced Concrete Buffalo Water Troughs (Khurlis) with shimmering water surface (2 draw calls)
+    if (troughSpots.length > 0) {
+      const tWallL = new THREE.BoxGeometry(0.18, 0.72, 3.6);
+      tWallL.translate(-0.52, 0.36, 0);
+      const tWallR = new THREE.BoxGeometry(0.18, 0.72, 3.6);
+      tWallR.translate(0.52, 0.36, 0);
+      const tEndF = new THREE.BoxGeometry(1.22, 0.72, 0.18);
+      tEndF.translate(0, 0.36, -1.72);
+      const tEndB = new THREE.BoxGeometry(1.22, 0.72, 0.18);
+      tEndB.translate(0, 0.36, 1.72);
+      const troughGeo = mergeSimpleGeometries([tWallL, tWallR, tEndF, tEndB]);
+      const troughMat = new THREE.MeshStandardMaterial({ color: 0x9b9487, roughness: 0.95, metalness: 0.0 });
+      const waterGeo = new THREE.PlaneGeometry(0.92, 3.3);
+      waterGeo.rotateX(-Math.PI / 2);
+      waterGeo.translate(0, 0.58, 0);
+      const waterMat = new THREE.MeshStandardMaterial({ color: 0x3f5e5a, roughness: 0.12, metalness: 0.35 });
+
+      const tInst = new THREE.InstancedMesh(troughGeo, troughMat, troughSpots.length);
+      const wInst = new THREE.InstancedMesh(waterGeo, waterMat, troughSpots.length);
+      tInst.castShadow = true;
+      troughSpots.forEach((s, i) => {
+        dummy.position.set(s.pos.x, s.pos.y, s.pos.z);
+        dummy.rotation.set(0, s.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        tInst.setMatrixAt(i, dummy.matrix);
+        wInst.setMatrixAt(i, dummy.matrix);
+      });
+      this.group.add(tInst, wInst);
+    }
+  }
+
+  buildRoadsideBuffaloHerds(realBuffalo = null, realCow = null) {
+    // Use real textured F:\Blender buffaloes & cows behind the wooden farm fences (capped cleanly for <100 DC!)
+    if (realBuffalo || realCow) {
+      for (let u = 0.05; u < 0.35; u += 0.068) {
+        const side = Math.round(u * 100) % 2 === 0 ? -1 : 1;
+        for (let k = 0; k < 2; k++) {
+          const tpl = k === 1 && realCow ? realCow : (realBuffalo || realCow);
+          const f = this.track.getFrameAt(u + k * 0.005);
+          const lat = side * (this.track.roadHalfWidth + 6.2 + k * 2.4);
+          const pos = f.pos.clone().addScaledVector(f.right, lat);
+          const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (k === 0 ? -0.9 : 1.0);
+          const animal = tpl.clone(true);
+          animal.position.set(pos.x, pos.y + 0.02, pos.z);
+          animal.rotation.y = yaw;
+          animal.traverse((c) => {
+            if (c.isMesh) {
+              c.castShadow = true;
+              c.receiveShadow = true;
+            }
+          });
+          this.group.add(animal);
+          this.addRectAO(pos.x, pos.y, pos.z, yaw, 2.2, 3.0);
+        }
+      }
+      return;
+    }
+
+    // Fallback instanced buffalo herd
+    const bodyGeo = new THREE.BoxGeometry(0.92, 0.95, 2.05);
+    const bodyMat = new THREE.MeshStandardMaterial({ color: 0x1c1b1d, roughness: 0.92 });
+    const spots = [];
+    for (let u = 0.05; u < 0.36; u += 0.052) {
+      const side = Math.round(u * 100) % 2 === 0 ? -1 : 1;
+      const f = this.track.getFrameAt(u);
+      spots.push({
+        pos: f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 6.8)),
+        yaw: Math.atan2(f.tangent.x, f.tangent.z),
+      });
+    }
+    const inst = new THREE.InstancedMesh(bodyGeo, bodyMat, spots.length);
+    const dummy = new THREE.Object3D();
+    spots.forEach((s, i) => {
+      dummy.position.set(s.pos.x, s.pos.y + 0.85, s.pos.z);
+      dummy.rotation.set(0, s.yaw, 0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    this.group.add(inst);
+  }
+
+  buildFarmWoodenFences() {
+    const postGeo = new THREE.CylinderGeometry(0.08, 0.10, 1.35, 6);
+    postGeo.translate(0, 0.65, 0);
+    const railTop = new THREE.BoxGeometry(0.08, 0.11, 4.6);
+    railTop.translate(0, 1.05, 0);
+    const railMid = new THREE.BoxGeometry(0.08, 0.10, 4.6);
+    railMid.translate(0, 0.58, 0);
+    const fenceGeo = mergeSimpleGeometries([postGeo, railTop, railMid]);
+    const fenceMat = new THREE.MeshStandardMaterial({ color: 0x6b4f35, roughness: 0.94, metalness: 0.0 });
+
+    const spots = [];
+    for (let u = 0.025; u < 0.37; u += 0.006) {
+      for (const side of [-1, 1]) {
+        const f = this.track.getFrameAt(u);
+        spots.push({
+          pos: f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 4.4)),
+          yaw: Math.atan2(f.tangent.x, f.tangent.z),
+        });
+      }
+    }
+    const inst = new THREE.InstancedMesh(fenceGeo, fenceMat, spots.length);
+    const dummy = new THREE.Object3D();
+    spots.forEach((p, i) => {
+      dummy.position.copy(p.pos);
+      dummy.rotation.set(0, p.yaw, 0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    this.group.add(inst);
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // 2. ZONE 2: FLOODED MALIR CANAL BRIDGE PARAPETS & BOLLARDS
+  // ──────────────────────────────────────────────────────────────────────────
+  buildCanalBridgeWalls() {
+    const wallGeo = new THREE.BoxGeometry(0.55, 1.1, 14);
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0x94938b, roughness: 0.95, metalness: 0.0 });
+    const inst = new THREE.InstancedMesh(wallGeo, wallMat, 4);
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    let idx = 0;
+    for (const u of [0.405, 0.595]) {
+      const f = this.track.getFrameAt(u);
+      const yaw = Math.atan2(f.tangent.x, f.tangent.z);
+      for (const side of [-1, 1]) {
+        const p = f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 1.55));
+        dummy.position.set(p.x, p.y + 0.52, p.z);
+        dummy.rotation.set(0, yaw, 0);
+        dummy.updateMatrix();
+        inst.setMatrixAt(idx++, dummy.matrix);
+        this.addRectAO(p.x, p.y, p.z, yaw, 2.2, 15.2);
+      }
+    }
+    this.group.add(inst);
+  }
+
+  buildCanalGuardBollards() {
+    const geo = new THREE.CylinderGeometry(0.16, 0.20, 1.15, 8);
+    const mat = new THREE.MeshStandardMaterial({ color: 0xfacc15, roughness: 0.72 });
+    const spots = [];
+    for (let u = 0.415; u <= 0.585; u += 0.011) {
+      for (const side of [-1, 1]) {
+        const f = this.track.getFrameAt(u);
+        spots.push(f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 1.1)));
+      }
+    }
+    const inst = new THREE.InstancedMesh(geo, mat, spots.length);
+    inst.castShadow = true;
+    const dummy = new THREE.Object3D();
+    spots.forEach((p, i) => {
+      dummy.position.set(p.x, p.y + 0.52, p.z);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    this.group.add(inst);
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // 3. ZONE 3: AUTHENTIC KARACHI BAZAAR SHOPFRONTS, TIN ROOFS, AWNINGS,
+  //    URDU/ENGLISH DOODH & CHAI DHABA SIGNBOARDS & WOODEN CHARPAIS (INSTANCED!)
+  // ──────────────────────────────────────────────────────────────────────────
+  buildKarachiBazaarShopfronts() {
+    const shops = [];
+    const charpais = [];
+
+    for (let u = 0.628; u <= 0.968; u += 0.028) {
+      for (const side of [-1, 1]) {
+        const f = this.track.getFrameAt(u);
+        const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? -Math.PI / 2 : Math.PI / 2);
+        const pos = f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 6.4));
+        const signIdx = Math.abs(Math.round(u * 100) + (side > 0 ? 1 : 0)) % 4;
+        shops.push({ pos, yaw, side, signIdx });
+        this.addRectAO(pos.x, f.pos.y, pos.z, yaw, 7.2, 6.2);
+
+        // Place authentic wooden woven charpais outside Chai Dhaba & Doodh tea stalls!
+        if (signIdx === 1 || signIdx === 0) {
+          const cp = f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 2.85));
+          charpais.push({ pos: cp, yaw: yaw + Math.PI / 2 });
+        }
+      }
+    }
+
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+
+    // 3A. Weathered Concrete Shopfront Bodies + Rolling Shutter Recess (1 draw call)
+    const bodyGeo = new THREE.BoxGeometry(5.6, 3.6, 4.4);
+    bodyGeo.translate(0, 1.8, 0);
+    const bodyMat = new THREE.MeshStandardMaterial({
+      color: 0xd9cbb8,
+      map: this._brickAlbedo,
+      normalMap: this._brickNormal,
+      roughness: 0.95,
+      metalness: 0.0,
+    });
+    const bodyInst = new THREE.InstancedMesh(bodyGeo, bodyMat, shops.length);
+    bodyInst.castShadow = true;
+    bodyInst.receiveShadow = true;
+
+    // 3B. Rusted Corrugated Tin Overhang Roofs (1 draw call)
+    const tinGeo = new THREE.BoxGeometry(6.1, 0.14, 5.4);
+    tinGeo.rotateX(0.14);
+    tinGeo.translate(0, 3.72, 0.35);
+    const tinMat = new THREE.MeshStandardMaterial({
+      map: this._tinTex,
+      roughness: 0.66,
+      metalness: 0.48,
+    });
+    const tinInst = new THREE.InstancedMesh(tinGeo, tinMat, shops.length);
+    tinInst.castShadow = true;
+
+    // 3C. Colorful Striped Pakistani Cloth Awnings (1 draw call, per-instance bazaar colors!)
+    const awningGeo = new THREE.BoxGeometry(5.4, 0.09, 2.2);
+    awningGeo.rotateX(0.32);
+    awningGeo.translate(0, 2.75, 2.95);
+    const awningMat = new THREE.MeshStandardMaterial({
+      map: this._awningTex,
+      roughness: 0.88,
+      metalness: 0.0,
+    });
+    const awningInst = new THREE.InstancedMesh(awningGeo, awningMat, shops.length);
+    awningInst.castShadow = true;
+    const awningColors = [0xdc2626, 0x16a34a, 0x2563eb, 0xd97706, 0x0d9488];
+
+    // 3D. Steel Counter / Shutter Facade (1 draw call)
+    const counterGeo = new THREE.BoxGeometry(4.4, 1.15, 0.85);
+    counterGeo.translate(0, 0.58, 2.35);
+    const counterMat = new THREE.MeshStandardMaterial({ color: 0xb8c4cc, roughness: 0.32, metalness: 0.72 });
+    const counterInst = new THREE.InstancedMesh(counterGeo, counterMat, shops.length);
+
+    shops.forEach((s, i) => {
+      dummy.position.set(s.pos.x, s.pos.y - 0.04, s.pos.z);
+      dummy.rotation.set(0, s.yaw, 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      bodyInst.setMatrixAt(i, dummy.matrix);
+      tinInst.setMatrixAt(i, dummy.matrix);
+      awningInst.setMatrixAt(i, dummy.matrix);
+      counterInst.setMatrixAt(i, dummy.matrix);
+
+      col.setHex(i % 3 === 0 ? 0xe0d2be : i % 3 === 1 ? 0xcabaa4 : 0xd6c4ac);
+      bodyInst.setColorAt(i, col);
+      col.setHex(awningColors[i % awningColors.length]);
+      awningInst.setColorAt(i, col);
+    });
+    bodyInst.instanceColor.needsUpdate = true;
+    awningInst.instanceColor.needsUpdate = true;
+    this.group.add(bodyInst, tinInst, awningInst, counterInst);
+
+    // 3E. Painted Urdu/English Doodh & Chai Dhaba Signboards (4 instanced batches = 4 draw calls!)
+    const signTextures = createBazaarSignTextures();
+    const signGeo = new THREE.PlaneGeometry(5.1, 1.45);
+    signGeo.translate(0, 3.65, 2.28);
+
+    for (let st = 0; st < 4; st++) {
+      const subset = shops.filter((s) => s.signIdx === st);
+      if (subset.length === 0) continue;
+      const sMat = new THREE.MeshStandardMaterial({
+        map: signTextures[st],
+        roughness: 0.55,
+        metalness: 0.05,
+        emissive: 0x241d12,
+        emissiveIntensity: 0.35,
+      });
+      const sInst = new THREE.InstancedMesh(signGeo, sMat, subset.length);
+      subset.forEach((s, idx) => {
+        dummy.position.set(s.pos.x, s.pos.y - 0.04, s.pos.z);
+        dummy.rotation.set(0, s.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        sInst.setMatrixAt(idx, dummy.matrix);
+      });
+      this.group.add(sInst);
+    }
+
+    // 3F. Wooden Charpais (Traditional Woven Cots) outside Chai Dhabas (2 draw calls total!)
+    if (charpais.length > 0) {
+      const frameParts = [];
+      const railL = new THREE.BoxGeometry(0.08, 0.08, 1.95);
+      railL.translate(-0.48, 0.45, 0);
+      const railR = new THREE.BoxGeometry(0.08, 0.08, 1.95);
+      railR.translate(0.48, 0.45, 0);
+      const endF = new THREE.BoxGeometry(1.04, 0.08, 0.08);
+      endF.translate(0, 0.45, -0.94);
+      const endB = new THREE.BoxGeometry(1.04, 0.08, 0.08);
+      endB.translate(0, 0.45, 0.94);
+      frameParts.push(railL, railR, endF, endB);
+      for (const lx of [-0.46, 0.46]) {
+        for (const lz of [-0.90, 0.90]) {
+          const leg = new THREE.CylinderGeometry(0.045, 0.04, 0.48, 6);
+          leg.translate(lx, 0.24, lz);
+          frameParts.push(leg);
+        }
+      }
+      const woodGeo = mergeSimpleGeometries(frameParts);
+      const woodMat = new THREE.MeshStandardMaterial({ color: 0x6f4b2a, roughness: 0.92, metalness: 0.0 });
+      const weaveGeo = new THREE.BoxGeometry(0.90, 0.04, 1.82);
+      weaveGeo.translate(0, 0.46, 0);
+      const weaveMat = new THREE.MeshStandardMaterial({ color: 0xd9c293, roughness: 0.95, metalness: 0.0 });
+
+      const cWoodInst = new THREE.InstancedMesh(woodGeo, woodMat, charpais.length);
+      const cWeaveInst = new THREE.InstancedMesh(weaveGeo, weaveMat, charpais.length);
+      cWoodInst.castShadow = true;
+      charpais.forEach((c, i) => {
+        dummy.position.set(c.pos.x, c.pos.y, c.pos.z);
+        dummy.rotation.set(0, c.yaw, 0);
+        dummy.scale.set(1, 1, 1);
+        dummy.updateMatrix();
+        cWoodInst.setMatrixAt(i, dummy.matrix);
+        cWeaveInst.setMatrixAt(i, dummy.matrix);
+      });
+      this.group.add(cWoodInst, cWeaveInst);
+    }
+  }
+
+  buildBazaarBuildings() {
+    const geo = new THREE.BoxGeometry(1, 1, 1);
+    const mat = new THREE.MeshStandardMaterial({
+      color: 0xd9c7b2,
+      map: this._brickAlbedo,
+      normalMap: this._brickNormal,
+      roughnessMap: this._brickRough,
+      aoMap: this._brickAo,
+      aoMapIntensity: 1.2,
+      roughness: 0.94,
+      metalness: 0.0,
+    });
+
+    const placements = [];
+    for (let u = 0.625; u <= 0.975; u += 0.022) {
+      for (const side of [-1, 1]) {
+        const f = this.track.getFrameAt(u);
+        const w = 9 + ((Math.round(u * 500) + (side > 0 ? 3 : 0)) % 5);
+        const h = 9.0 + ((Math.round(u * 700) + (side > 0 ? 1 : 4)) % 11);
+        const d = 10 + (Math.round(u * 300) % 4);
+        const pos = f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 15.8));
+        const yaw = Math.atan2(f.tangent.x, f.tangent.z);
+        placements.push({
+          pos,
+          yaw,
+          scale: new THREE.Vector3(w, h, d),
+          tint: (Math.round(u * 100) + side) % 3 === 0 ? 0xe5d3bd : (Math.round(u * 100) % 2 === 0 ? 0xc7bba8 : 0xd6b89e),
+        });
+        this.addRectAO(pos.x, pos.y, pos.z, yaw, w + 2.5, d + 2.5);
+      }
+    }
+
+    const inst = new THREE.InstancedMesh(geo, mat, placements.length);
+    inst.castShadow = true;
+    inst.receiveShadow = true;
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+
+    placements.forEach((p, idx) => {
+      dummy.position.set(p.pos.x, p.pos.y + p.scale.y * 0.5 - 0.1, p.pos.z);
+      dummy.rotation.set(0, p.yaw, 0);
+      dummy.scale.copy(p.scale);
+      dummy.updateMatrix();
+      inst.setMatrixAt(idx, dummy.matrix);
+      col.setHex(p.tint);
+      inst.setColorAt(idx, col);
+    });
+    inst.instanceColor.needsUpdate = true;
+    this.group.add(inst);
+  }
+
+  buildBazaarBunting() {
+    const flagGeo = new THREE.BoxGeometry(0.45, 0.36, 0.04);
+    const flagMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.72 });
+    const palette = [0x16a34a, 0xfacc15, 0xef4444, 0x38bdf8, 0xf97316, 0xec4899];
+
+    const flags = [];
+    for (let u = 0.65; u <= 0.95; u += 0.05) {
+      const f = this.track.getFrameAt(u);
+      const yaw = Math.atan2(f.tangent.x, f.tangent.z);
+      for (let s = -7; s <= 7; s++) {
+        const lat = s * 1.15;
+        const sag = (1 - Math.abs(s) / 7) * 0.75;
+        const p = f.pos.clone().addScaledVector(f.right, lat);
+        flags.push({
+          pos: new THREE.Vector3(p.x, f.pos.y + 6.9 - sag, p.z),
+          yaw,
+          color: palette[Math.abs(s + Math.round(u * 100)) % palette.length],
+        });
+      }
+    }
+
+    const inst = new THREE.InstancedMesh(flagGeo, flagMat, flags.length);
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+    flags.forEach((fl, i) => {
+      dummy.position.copy(fl.pos);
+      dummy.rotation.set(0, fl.yaw, 0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+      col.setHex(fl.color);
+      inst.setColorAt(i, col);
+    });
+    inst.instanceColor.needsUpdate = true;
+    this.group.add(inst);
+  }
+
+  buildHighwayStreetlamps() {
+    const poleGeo = new THREE.CylinderGeometry(0.11, 0.14, 7.2, 6);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x475569, metalness: 0.6, roughness: 0.45 });
+    const lampGeo = new THREE.BoxGeometry(0.9, 0.18, 0.36);
+    const lampMat = new THREE.MeshStandardMaterial({
+      color: 0xfef08a,
+      emissive: 0xffb347,
+      emissiveIntensity: 1.8,
+      roughness: 0.25,
+    });
+
+    const items = [];
+    for (let u = 0.625; u <= 0.97; u += 0.028) {
+      const f = this.track.getFrameAt(u);
+      const yaw = Math.atan2(f.tangent.x, f.tangent.z);
+      for (const side of [-1, 1]) {
+        items.push({
+          pos: f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 1.35)),
+          yaw,
+          side,
+          right: f.right.clone(),
+        });
+      }
+    }
+
+    const poles = new THREE.InstancedMesh(poleGeo, poleMat, items.length);
+    const lamps = new THREE.InstancedMesh(lampGeo, lampMat, items.length);
+    const dummy = new THREE.Object3D();
+
+    items.forEach((it, i) => {
+      dummy.position.set(it.pos.x, it.pos.y + 3.6, it.pos.z);
+      dummy.rotation.set(0, it.yaw, 0);
+      dummy.updateMatrix();
+      poles.setMatrixAt(i, dummy.matrix);
+
+      const lp = it.pos.clone().addScaledVector(it.right, -it.side * 0.75);
+      dummy.position.set(lp.x, it.pos.y + 7.15, lp.z);
+      dummy.updateMatrix();
+      lamps.setMatrixAt(i, dummy.matrix);
+    });
+    this.group.add(poles, lamps);
+  }
+
+  buildKarachiHighwayGantries() {
+    const gantries = [
+      { u: 0.37, title: 'MALIR CANAL CROSSING  ▼  FLOODED AHEAD', bg: '#065f46', border: '#fde047' },
+      { u: 0.63, title: 'NEW KARACHI BAZAAR  •  SURJANI MILK MANDI', bg: '#065f46', border: '#ffffff' },
+      { u: 0.85, title: 'LAST 400M  •  KARACHI MILK MANDI EXPRESS', bg: '#064e3b', border: '#fbbf24' },
+    ];
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x334155, metalness: 0.7, roughness: 0.38 });
+    const span = this.track.roadHalfWidth * 2 + 2.8;
+
+    for (const g of gantries) {
+      const f = this.track.getFrameAt(g.u);
+      const grp = new THREE.Group();
+      grp.position.copy(f.pos);
+      grp.rotation.y = Math.atan2(f.tangent.x, f.tangent.z);
+
+      for (const s of [-1, 1]) {
+        const p = new THREE.Mesh(new THREE.CylinderGeometry(0.22, 0.26, 7.6, 8), postMat);
+        p.position.set(s * (span * 0.5), 3.8, 0);
+        p.castShadow = true;
+        grp.add(p);
+      }
+
+      const c = document.createElement('canvas');
+      c.width = 1024;
+      c.height = 176;
+      const ctx = c.getContext('2d');
+      ctx.fillStyle = g.bg;
+      ctx.fillRect(0, 0, 1024, 176);
+      ctx.strokeStyle = g.border;
+      ctx.lineWidth = 10;
+      ctx.strokeRect(8, 8, 1008, 160);
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '900 44px system-ui, Impact, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(g.title, 512, 88);
+
+      const tex = new THREE.CanvasTexture(c);
+      tex.colorSpace = THREE.SRGBColorSpace;
+      const board = new THREE.Mesh(
+        new THREE.BoxGeometry(span + 0.4, 1.85, 0.3),
+        new THREE.MeshStandardMaterial({ map: tex, roughness: 0.42 })
+      );
+      board.position.set(0, 6.8, 0);
+      board.castShadow = true;
+      grp.add(board);
+      this.group.add(grp);
+    }
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // 4. INSTANCED CONCRETE UTILITY POLES + 3-STRAND SAGGING CATENARY WIRES
+  // ──────────────────────────────────────────────────────────────────────────
+  buildUtilityPolesAndCatenaryWires() {
+    // Tapered Karachi concrete pole + twin iron crossbars merged into 1 instanced geometry
+    const shaft = new THREE.CylinderGeometry(0.13, 0.22, 8.6, 7);
+    shaft.translate(0, 4.3, 0);
+    const barTop = new THREE.BoxGeometry(2.1, 0.11, 0.11);
+    barTop.translate(0, 8.2, 0);
+    const barLow = new THREE.BoxGeometry(1.7, 0.10, 0.10);
+    barLow.translate(0, 7.5, 0);
+    const poleGeo = mergeSimpleGeometries([shaft, barTop, barLow]);
+    const poleMat = new THREE.MeshStandardMaterial({ color: 0x8f8d84, roughness: 0.94, metalness: 0.04 });
+
+    const poleData = [];
+    for (let u = 0.02; u < 0.98; u += 0.028) {
+      const f = this.track.getFrameAt(u);
+      const lat = this.track.roadHalfWidth + 3.55;
+      const p = f.pos.clone().addScaledVector(f.right, lat);
+      const yaw = Math.atan2(f.tangent.x, f.tangent.z);
+      poleData.push({ pos: p, yaw, right: f.right.clone() });
+    }
+
+    const inst = new THREE.InstancedMesh(poleGeo, poleMat, poleData.length);
+    inst.castShadow = true;
+    const dummy = new THREE.Object3D();
+    poleData.forEach((pd, i) => {
+      dummy.position.copy(pd.pos);
+      dummy.rotation.set(0, pd.yaw, 0);
+      dummy.updateMatrix();
+      inst.setMatrixAt(i, dummy.matrix);
+    });
+    this.group.add(inst);
+
+    // 3-strand smooth parabolic catenary sagging black overhead wires (1 draw call!)
+    const pts = [];
+    const wireOffsets = [
+      [-0.85, 8.25, 1.35],
+      [0.0,   8.25, 1.15],
+      [0.85,  7.55, 1.55],
+    ];
+    const segs = 6;
+    const pA = new THREE.Vector3();
+    const pB = new THREE.Vector3();
+    const prev = new THREE.Vector3();
+    const curr = new THREE.Vector3();
+
+    for (let i = 0; i < poleData.length - 1; i++) {
+      const a = poleData[i];
+      const b = poleData[i + 1];
+      for (const [latOff, yOff, sagDepth] of wireOffsets) {
+        pA.copy(a.pos).addScaledVector(a.right, latOff);
+        pA.y += yOff;
+        pB.copy(b.pos).addScaledVector(b.right, latOff);
+        pB.y += yOff;
+
+        prev.copy(pA);
+        for (let s = 1; s <= segs; s++) {
+          const t = s / segs;
+          curr.lerpVectors(pA, pB, t);
+          // True parabolic catenary droop: 4*t*(1-t) peaks at 1.0 at midpoint!
+          curr.y -= 4.0 * t * (1.0 - t) * sagDepth;
+          pts.push(prev.x, prev.y, prev.z, curr.x, curr.y, curr.z);
+          prev.copy(curr);
+        }
+      }
+    }
+
+    const wireGeo = new THREE.BufferGeometry();
+    wireGeo.setAttribute('position', new THREE.Float32BufferAttribute(pts, 3));
+    const wireMat = new THREE.LineBasicMaterial({ color: 0x111318 });
+    this.group.add(new THREE.LineSegments(wireGeo, wireMat));
+  }
+
+  // ──────────────────────────────────────────────────────────────────────────
+  // 5. REALISTIC ALPHA-CUTOUT MULTI-CARD NEEM, KEEKAR, DATE PALMS & SCRUB GRASS
+  // ──────────────────────────────────────────────────────────────────────────
+  buildRealisticFoliage() {
+    const dummy = new THREE.Object3D();
+    const col = new THREE.Color();
+
+    // 5A. Neem & Keekar Trees (multi-card alphaTest: 0.5 + wind sway + backlit rim = 2 draw calls!)
+    const { trunkGeo: neemTrunkGeo, canopyGeo: neemCanopyGeo } = buildNeemTreeGeometries();
+    const barkMat = new THREE.MeshStandardMaterial({ color: 0x5c4734, roughness: 0.96, metalness: 0.0 });
+    const neemLeafMat = new THREE.MeshStandardMaterial({
+      map: createNeemFoliageTexture(),
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+      roughness: 0.92,
+      metalness: 0.0,
+      envMapIntensity: 0.35,
+    });
+    applyWindSwayMaterial(neemLeafMat, 0.22, 2.2);
+
+    const neemSpots = [];
+    // Roadside Neem/Keekar trees along Zone 1 & distant hills
+    for (let u = 0.025; u < 0.62; u += 0.028) {
+      const side = Math.round(u * 100) % 2 === 0 ? -1 : 1;
+      const f = this.track.getFrameAt(u);
+      const lat = side * (this.track.roadHalfWidth + 7.2 + ((Math.round(u * 230)) % 3) * 1.4);
+      const p = f.pos.clone().addScaledVector(f.right, lat);
+      const sc = 0.95 + ((u * 29) % 0.42);
+      neemSpots.push({ pos: p, yaw: u * 47, scale: sc, tint: (Math.round(u * 100) % 2 === 0) ? 0xeef5d8 : 0xdbe6bd });
+      this.addCanopyAO(p.x, f.pos.y, p.z, sc);
+
+      // Background valley trees
+      for (const bSide of [-1, 1]) {
+        const bLat = bSide * (24 + ((Math.round(u * 417) + (bSide > 0 ? 7 : 0)) % 22));
+        const bp = f.pos.clone().addScaledVector(f.right, bLat);
+        neemSpots.push({ pos: bp, yaw: u * 93 + bSide, scale: 1.05 + ((u * 19) % 0.55), tint: 0xd9e0c0 });
+      }
+    }
+
+    const neemTrunks = new THREE.InstancedMesh(neemTrunkGeo, barkMat, neemSpots.length);
+    const neemCanopies = new THREE.InstancedMesh(neemCanopyGeo, neemLeafMat, neemSpots.length);
+    neemTrunks.castShadow = true;
+    neemCanopies.castShadow = true;
+    neemCanopies.receiveShadow = true;
+    neemSpots.forEach((s, i) => {
+      dummy.position.set(s.pos.x, s.pos.y - 0.08, s.pos.z);
+      dummy.rotation.set(0, s.yaw, 0);
+      dummy.scale.setScalar(s.scale);
+      dummy.updateMatrix();
+      neemTrunks.setMatrixAt(i, dummy.matrix);
+      neemCanopies.setMatrixAt(i, dummy.matrix);
+      col.setHex(s.tint);
+      neemCanopies.setColorAt(i, col);
+    });
+    neemCanopies.instanceColor.needsUpdate = true;
+    this.group.add(neemTrunks, neemCanopies);
+
+    // 5B. Iconic Karachi Date Palm Trees along Malir Canal banks & Bazaar edges (2 draw calls!)
+    const { trunkGeo: palmTrunkGeo, frondGeo: palmFrondGeo } = buildDatePalmGeometries();
+    const palmBarkMat = new THREE.MeshStandardMaterial({ color: 0x6b563e, roughness: 0.96, metalness: 0.0 });
+    const palmFrondMat = new THREE.MeshStandardMaterial({
+      map: createPalmFrondTexture(),
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+      roughness: 0.88,
+      metalness: 0.0,
+      envMapIntensity: 0.4,
+    });
+    applyWindSwayMaterial(palmFrondMat, 0.34, 5.2);
+
+    const palmSpots = [];
+    // Dense date palms lining Zone 2 Malir Canal banks + scattered palms in Zone 1 & Zone 3
+    for (let u = 0.36; u < 0.65; u += 0.022) {
+      for (const side of [-1, 1]) {
+        const f = this.track.getFrameAt(u);
+        const lat = side * (this.track.roadHalfWidth + 10.5 + ((Math.round(u * 311) + side) % 5) * 2.1);
+        const p = f.pos.clone().addScaledVector(f.right, lat);
+        const sc = 0.92 + ((u * 37) % 0.38);
+        palmSpots.push({ pos: p, yaw: u * 61 + side, scale: sc });
+        this.addCanopyAO(p.x, f.pos.y, p.z, sc * 0.85);
+      }
+    }
+    for (let u = 0.07; u < 0.94; u += 0.095) {
+      const side = Math.round(u * 100) % 2 === 0 ? 1 : -1;
+      const f = this.track.getFrameAt(u);
+      const p = f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 19.5));
+      palmSpots.push({ pos: p, yaw: u * 73, scale: 1.05 });
+    }
+
+    const palmTrunks = new THREE.InstancedMesh(palmTrunkGeo, palmBarkMat, palmSpots.length);
+    const palmFronds = new THREE.InstancedMesh(palmFrondGeo, palmFrondMat, palmSpots.length);
+    palmTrunks.castShadow = true;
+    palmFronds.castShadow = true;
+    palmSpots.forEach((s, i) => {
+      dummy.position.set(s.pos.x, s.pos.y - 0.1, s.pos.z);
+      dummy.rotation.set(0, s.yaw, 0);
+      dummy.scale.setScalar(s.scale);
+      dummy.updateMatrix();
+      palmTrunks.setMatrixAt(i, dummy.matrix);
+      palmFronds.setMatrixAt(i, dummy.matrix);
+    });
+    this.group.add(palmTrunks, palmFronds);
+
+    // 5C. Dry Karachi Roadside Scrub Grass Tufts along Zone 1 dirt shoulders & Zone 2 canal banks (1 draw call!)
+    const grassGeo = buildScrubGrassGeometry();
+    const grassMat = new THREE.MeshStandardMaterial({
+      map: createScrubGrassTexture(),
+      alphaTest: 0.5,
+      side: THREE.DoubleSide,
+      roughness: 0.95,
+      metalness: 0.0,
+    });
+    applyWindSwayMaterial(grassMat, 0.14, 0.15);
+
+    const grassSpots = [];
+    for (let u = 0.015; u < 0.62; u += 0.0045) {
+      for (const side of [-1, 1]) {
+        const f = this.track.getFrameAt(u);
+        const jitter = ((Math.sin(u * 913 + side * 7) * 0.5 + 0.5) * 4.2);
+        const lat = side * (this.track.roadHalfWidth + 1.35 + jitter);
+        const p = f.pos.clone().addScaledVector(f.right, lat);
+        grassSpots.push({
+          pos: p,
+          yaw: u * 180 + side,
+          scale: 0.72 + ((Math.cos(u * 421) * 0.5 + 0.5) * 0.65),
+        });
+      }
+    }
+
+    const grassInst = new THREE.InstancedMesh(grassGeo, grassMat, grassSpots.length);
+    grassSpots.forEach((s, i) => {
+      dummy.position.set(s.pos.x, s.pos.y - 0.05, s.pos.z);
+      dummy.rotation.set(0, s.yaw, 0);
+      dummy.scale.setScalar(s.scale);
+      dummy.updateMatrix();
+      grassInst.setMatrixAt(i, dummy.matrix);
+    });
+    this.group.add(grassInst);
+  }
+}

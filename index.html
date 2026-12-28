@@ -1,0 +1,613 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover" />
+  <meta name="theme-color" content="#0f172a" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <title>Doodh Mandi Race — Karachi 3D Milk Truck Rally</title>
+  <style>
+    :root {
+      --safe-t: env(safe-area-inset-top, 0px);
+      --safe-b: env(safe-area-inset-bottom, 0px);
+      --safe-l: env(safe-area-inset-left, 0px);
+      --safe-r: env(safe-area-inset-right, 0px);
+      --gold: #fbbf24;
+      --amber: #f59e0b;
+      --orange: #ea580c;
+      --panel: rgba(11, 17, 32, 0.86);
+      --border: rgba(251, 191, 36, 0.45);
+    }
+    * {
+      box-sizing: border-box; margin: 0; padding: 0;
+      user-select: none; -webkit-user-select: none;
+      -webkit-tap-highlight-color: transparent;
+    }
+    html, body {
+      width: 100%; height: 100dvh; overflow: hidden;
+      background: #0f172a; font-family: system-ui, -apple-system, 'Segoe UI', sans-serif;
+      color: #f8fafc; touch-action: none;
+    }
+    #app { width: 100%; height: 100%; display: block; touch-action: none; cursor: grab; }
+    #app:active { cursor: grabbing; }
+
+    /* Shared Button Style */
+    button {
+      background: rgba(30, 41, 59, 0.92); color: #f8fafc; border: 1px solid #475569;
+      border-radius: 10px; padding: 7px 11px; font-size: 12px; font-weight: 800; cursor: pointer;
+      transition: transform 0.1s ease, background 0.14s ease, border-color 0.14s ease;
+      touch-action: manipulation;
+    }
+    button:hover { border-color: var(--gold); background: #334155; }
+    button:active { transform: scale(0.96); }
+    button.active { background: var(--amber); color: #0f172a; border-color: #fde047; }
+    button.primary-cta {
+      background: linear-gradient(135deg, #fbbf24, #ea580c);
+      color: #0b1120; border: 2px solid #fde047;
+      box-shadow: 0 8px 26px rgba(245, 158, 11, 0.42);
+    }
+    button.primary-cta:hover { filter: brightness(1.08); }
+
+    /* Windshield Hit Overlays */
+    .fx-overlay { position: fixed; inset: 0; pointer-events: none; z-index: 8; opacity: 0; transition: opacity 0.2s; }
+    #fx-dahi {
+      background:
+        radial-gradient(circle at 30% 35%, rgba(255,253,245,0.94) 0 110px, transparent 130px),
+        radial-gradient(circle at 68% 42%, rgba(255,253,245,0.92) 0 140px, transparent 165px),
+        radial-gradient(circle at 50% 62%, rgba(255,253,245,0.90) 0 120px, transparent 145px);
+    }
+    #fx-wiper {
+      position: fixed; bottom: -20px; left: 50%; width: 12px; height: 78vh;
+      background: #111827; border: 2px solid #94a3b8; transform-origin: bottom center;
+      display: none; z-index: 9; pointer-events: none;
+    }
+    #fx-smoke { background: radial-gradient(circle, rgba(24,24,27,0.35) 10%, rgba(9,9,11,0.92) 85%); }
+    #fx-electric { background: radial-gradient(circle, transparent 40%, rgba(56,189,248,0.55) 100%); }
+
+    /* =====================================================================
+       HOME SCREEN — DOODH MANDI RACE (Clear Center 3D Truck Showcase!)
+       ===================================================================== */
+    #home-overlay {
+      position: fixed; inset: 0; z-index: 26;
+      display: flex; flex-direction: column; justify-content: space-between;
+      padding: calc(14px + var(--safe-t)) calc(14px + var(--safe-r)) calc(16px + var(--safe-b)) calc(14px + var(--safe-l));
+      pointer-events: none;
+      background:
+        linear-gradient(180deg, rgba(10,16,30,0.78) 0%, rgba(10,16,30,0.05) 30%, rgba(10,16,30,0.04) 68%, rgba(10,16,30,0.86) 100%);
+    }
+    .home-top {
+      display: flex; justify-content: space-between; align-items: flex-start; gap: 10px;
+      pointer-events: auto;
+    }
+    .home-brand {
+      background: rgba(11, 17, 32, 0.72); backdrop-filter: blur(10px);
+      border: 1.5px solid var(--border); border-radius: 16px; padding: 10px 16px;
+    }
+    .home-title {
+      font-size: clamp(22px, 5.2vw, 38px); font-weight: 900; letter-spacing: 0.6px; line-height: 1.05;
+      background: linear-gradient(90deg, #fde047, #f59e0b, #fb923c);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .home-sub { font-size: clamp(10px, 2.2vw, 13px); color: #e2e8f0; margin-top: 3px; font-weight: 700; }
+    .home-hint {
+      align-self: center; background: rgba(11, 17, 32, 0.62); backdrop-filter: blur(6px);
+      border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 999px;
+      padding: 5px 14px; font-size: 11px; font-weight: 700; color: #fef08a;
+      pointer-events: none;
+    }
+    .home-bottom {
+      display: flex; flex-direction: column; align-items: center; gap: 10px;
+      pointer-events: auto; width: 100%;
+    }
+    .home-truck-strip {
+      display: flex; flex-wrap: nowrap; overflow-x: auto; max-width: 100%;
+      gap: 6px; padding: 6px 10px; border-radius: 14px;
+      background: rgba(11, 17, 32, 0.80); backdrop-filter: blur(10px);
+      border: 1px solid rgba(251, 191, 36, 0.35); scrollbar-width: none;
+    }
+    .home-truck-strip::-webkit-scrollbar { display: none; }
+    .home-truck-strip button { white-space: nowrap; flex-shrink: 0; font-size: 11px; padding: 6px 10px; }
+    .home-actions {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; width: min(640px, 100%);
+    }
+    .home-play-btn {
+      flex: 1.4 1 180px; padding: 14px 20px; font-size: clamp(15px, 3.6vw, 18px);
+      font-weight: 900; border-radius: 14px; letter-spacing: 0.6px;
+    }
+    .home-sec-btn {
+      flex: 1 1 120px; padding: 12px 14px; font-size: clamp(12px, 2.8vw, 14px);
+      border-radius: 14px; background: rgba(15, 23, 42, 0.90);
+      border: 1.5px solid rgba(251, 191, 36, 0.55);
+    }
+
+    /* =====================================================================
+       GARAGE CUSTOMIZER PANEL (Left Drawer on Desktop, Bottom Sheet Mobile)
+       ===================================================================== */
+    #garage-overlay {
+      position: fixed; inset: 0; z-index: 25;
+      display: none; align-items: flex-end; justify-content: space-between;
+      padding: calc(12px + var(--safe-t)) calc(12px + var(--safe-r)) calc(12px + var(--safe-b)) calc(12px + var(--safe-l));
+      pointer-events: none;
+      background: linear-gradient(90deg, rgba(11,17,32,0.72) 0%, rgba(11,17,32,0.08) 46%, rgba(11,17,32,0.02) 100%);
+    }
+    .garage-card {
+      pointer-events: auto;
+      width: min(390px, 95vw); max-height: min(86dvh, 720px); overflow-y: auto;
+      background: var(--panel); backdrop-filter: blur(12px);
+      border: 1.5px solid var(--border); border-radius: 18px;
+      padding: 14px 16px; touch-action: pan-y;
+    }
+    .garage-hdr { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+    .brand-title { font-size: 20px; font-weight: 900; color: var(--gold); letter-spacing: 0.4px; }
+    .sec-lbl { font-size: 10px; text-transform: uppercase; letter-spacing: 0.7px; color: #94a3b8; margin-top: 10px; font-weight: 800; }
+    .btn-row { display: flex; flex-wrap: wrap; gap: 5px; margin-top: 5px; }
+    .mode-desc { font-size: 11px; color: #a7f3d0; margin-top: 4px; min-height: 15px; }
+    .start-cta {
+      width: 100%; margin-top: 12px; padding: 12px 16px; font-size: 15px; font-weight: 900;
+      border-radius: 12px; letter-spacing: 0.5px;
+    }
+
+    /* =====================================================================
+       360° FREE TRUCK INSPECT BAR & FULL 3D MAP VIEWER BAR
+       ===================================================================== */
+    #inspect-overlay, #mapview-overlay {
+      position: fixed; inset: 0; z-index: 27; display: none;
+      flex-direction: column; justify-content: space-between;
+      padding: calc(12px + var(--safe-t)) calc(12px + var(--safe-r)) calc(16px + var(--safe-b)) calc(12px + var(--safe-l));
+      pointer-events: none;
+    }
+    .viewer-bar {
+      pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 8px;
+      background: var(--panel); backdrop-filter: blur(10px);
+      border: 1.5px solid var(--border); border-radius: 14px; padding: 8px 12px;
+    }
+    .viewer-bottom {
+      pointer-events: auto; display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
+      background: var(--panel); backdrop-filter: blur(10px);
+      border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 14px; padding: 8px 10px;
+      align-self: center; max-width: 96vw;
+    }
+
+    /* Countdown Overlay */
+    #countdown-overlay {
+      position: fixed; inset: 0; z-index: 22; display: none;
+      align-items: center; justify-content: center; pointer-events: none;
+      font-size: clamp(54px, 14vw, 112px); font-weight: 900; color: var(--gold);
+      text-shadow: 0 6px 30px rgba(0, 0, 0, 0.85), 0 0 24px rgba(245, 158, 11, 0.65);
+    }
+
+    /* =====================================================================
+       IN-RACE HUD (Desktop + Mobile Portrait/Landscape Responsive)
+       ===================================================================== */
+    #race-hud { display: none; }
+    .top-bar {
+      position: fixed;
+      top: calc(8px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: calc(8px + var(--safe-r));
+      z-index: 12; display: flex; justify-content: space-between; align-items: flex-start;
+      gap: 8px; pointer-events: none;
+    }
+    .card {
+      pointer-events: auto; background: rgba(11, 17, 32, 0.82); backdrop-filter: blur(8px);
+      border: 1px solid rgba(251, 191, 36, 0.38); border-radius: 12px; padding: 7px 10px; font-size: 12px;
+    }
+    .rank-big { font-size: 24px; font-weight: 900; color: var(--gold); line-height: 1; }
+    .standings { margin-top: 5px; display: flex; flex-direction: column; gap: 2px; min-width: 165px; }
+    .st-row { display: flex; justify-content: space-between; gap: 10px; font-size: 11px; color: #cbd5e1; }
+    .st-row.me { color: var(--gold); font-weight: 800; }
+
+    /* Segmented 3-Zone Progress Pills */
+    .pills-wrap {
+      pointer-events: none; flex: 1; max-width: 420px;
+      display: flex; flex-direction: column; align-items: center; gap: 4px;
+    }
+    .pills-row { display: flex; width: 100%; gap: 5px; }
+    .zone-pill {
+      flex: 1; background: rgba(15, 23, 42, 0.86); border: 1px solid #475569;
+      border-radius: 999px; overflow: hidden; height: 19px; position: relative;
+    }
+    .zone-pill.active-zone { border-color: var(--gold); box-shadow: 0 0 10px rgba(251, 191, 36, 0.35); }
+    .pill-fill { height: 100%; width: 0%; transition: width 0.1s linear; }
+    #pill-1-fill { background: linear-gradient(90deg, #059669, #34d399); }
+    #pill-2-fill { background: linear-gradient(90deg, #0284c7, #38bdf8); }
+    #pill-3-fill { background: linear-gradient(90deg, #ea580c, #fbbf24); }
+    .pill-lbl {
+      position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+      font-size: 9px; font-weight: 900; letter-spacing: 0.3px; color: #fff; text-shadow: 0 1px 3px #000;
+    }
+
+    /* Live 2D Track Mini-Map */
+    .minimap-wrap {
+      position: fixed; top: calc(74px + var(--safe-t)); right: calc(10px + var(--safe-r)); z-index: 12;
+      background: rgba(11, 17, 32, 0.78); backdrop-filter: blur(6px);
+      border: 1px solid rgba(251, 191, 36, 0.40); border-radius: 12px;
+      padding: 5px; display: flex; flex-direction: column; align-items: center; gap: 3px;
+      cursor: pointer;
+    }
+    #hud-minimap { width: 92px; height: 118px; display: block; border-radius: 8px; }
+    .minimap-lbl { font-size: 9px; font-weight: 800; color: #fde047; letter-spacing: 0.4px; }
+
+    .gfx-drawer {
+      display: none; margin-top: 8px; padding-top: 8px; border-top: 1px solid rgba(148,163,184,0.28);
+      max-width: 270px; max-height: 62dvh; overflow-y: auto; touch-action: pan-y;
+    }
+    .gfx-drawer.open { display: block; }
+    .layer-grid { display: grid; grid-template-columns: 1fr; gap: 3px; margin-top: 5px; }
+    .layer-item { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #e2e8f0; cursor: pointer; }
+    .layer-item input { accent-color: var(--amber); cursor: pointer; }
+
+    /* Desktop Combat Dock + Look-Back Button */
+    .combat-dock {
+      position: fixed; bottom: calc(12px + var(--safe-b)); left: 50%; transform: translateX(-50%); z-index: 12;
+      display: flex; align-items: center; gap: 6px;
+      background: rgba(11, 17, 32, 0.88); backdrop-filter: blur(8px);
+      border: 1px solid var(--border); border-radius: 14px; padding: 6px 10px;
+    }
+    .slot {
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      min-width: 78px; padding: 5px 8px; border-radius: 9px;
+      background: #1e293b; border: 1px solid #475569; cursor: pointer;
+    }
+    .slot.ready { border-color: var(--gold); background: #292524; }
+    .slot.overdrive { border-color: #ef4444; background: #7f1d1d; }
+    .slot.pressed { background: var(--amber); color: #0f172a; }
+    .slot-key { font-size: 9px; color: var(--gold); font-weight: 800; }
+    .slot-name { font-size: 11px; font-weight: 800; color: #f8fafc; margin-top: 1px; white-space: nowrap; }
+    .rage-bar { width: 76px; height: 6px; background: #0f172a; border-radius: 99px; overflow: hidden; margin-top: 4px; }
+    .rage-fill { height: 100%; width: 0%; background: linear-gradient(90deg, #f59e0b, #ef4444); }
+
+    .speedo {
+      position: fixed; bottom: calc(12px + var(--safe-b)); right: calc(12px + var(--safe-r)); z-index: 12;
+      background: rgba(11, 17, 32, 0.88); border: 1px solid rgba(251, 191, 36, 0.4);
+      border-radius: 14px; padding: 7px 13px; text-align: right; min-width: 126px;
+    }
+    .kmh { font-size: 28px; font-weight: 900; color: var(--gold); line-height: 1; }
+    .boost-track { width: 100%; height: 6px; background: #1e293b; border-radius: 99px; overflow: hidden; margin-top: 5px; }
+    .boost-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #f59e0b, #ef4444); }
+
+    .controls-hint {
+      position: fixed; bottom: calc(12px + var(--safe-b)); left: calc(12px + var(--safe-l)); z-index: 12;
+      background: rgba(11, 17, 32, 0.80); border: 1px solid rgba(148, 163, 184, 0.3);
+      border-radius: 10px; padding: 6px 10px; font-size: 10px; color: #cbd5e1; max-width: 280px; line-height: 1.35;
+    }
+
+    .toast {
+      position: fixed; top: calc(64px + var(--safe-t)); left: 50%; transform: translateX(-50%); z-index: 18;
+      background: rgba(11, 17, 32, 0.92); border: 1.5px solid var(--gold); border-radius: 999px;
+      padding: 6px 16px; font-size: 12px; font-weight: 800; color: #fef08a;
+      opacity: 0; pointer-events: none; transition: opacity 0.18s ease; white-space: nowrap; max-width: 92vw;
+      overflow: hidden; text-overflow: ellipsis;
+    }
+    .toast.show { opacity: 1; }
+    .toast.hit { border-color: #ef4444; color: #fecaca; background: rgba(127, 29, 29, 0.92); }
+    .toast.bonus { border-color: #34d399; color: #a7f3d0; background: rgba(6, 78, 59, 0.92); }
+    .toast.warn { border-color: #f97316; color: #ffedd5; background: rgba(124, 45, 18, 0.92); }
+
+    /* =====================================================================
+       MOBILE ERGONOMIC TOUCH CONTROLS (Thumb-Friendly Portrait & Landscape)
+       ===================================================================== */
+    .touch-pad {
+      display: none; position: fixed;
+      bottom: calc(12px + var(--safe-b)); left: calc(10px + var(--safe-l)); right: calc(10px + var(--safe-r));
+      z-index: 16; justify-content: space-between; align-items: flex-end; pointer-events: none;
+    }
+    .touch-col { display: flex; flex-direction: column; gap: 8px; pointer-events: auto; }
+    .touch-row { display: flex; gap: 8px; align-items: flex-end; }
+    .touch-btn {
+      width: 62px; height: 62px; border-radius: 18px; font-size: 13px; font-weight: 900;
+      background: rgba(11, 17, 32, 0.78); backdrop-filter: blur(6px);
+      border: 2px solid rgba(251, 191, 36, 0.65); color: #fff;
+      display: flex; flex-direction: column; align-items: center; justify-content: center;
+      line-height: 1.05; padding: 0; box-shadow: 0 6px 18px rgba(0,0,0,0.45);
+    }
+    .touch-btn.steer-btn { width: 70px; height: 70px; font-size: 24px; border-radius: 20px; }
+    .touch-btn.gas-btn {
+      width: 74px; height: 74px; border-radius: 22px; font-size: 14px;
+      background: rgba(5, 150, 105, 0.82); border-color: #34d399;
+    }
+    .touch-btn.brake-btn {
+      width: 56px; height: 56px; border-radius: 16px; font-size: 11px;
+      background: rgba(185, 28, 28, 0.78); border-color: #f87171;
+    }
+    .touch-btn.mini-btn { width: 52px; height: 44px; border-radius: 12px; font-size: 11px; }
+    .touch-btn.pressed { background: var(--amber) !important; color: #0f172a !important; transform: scale(0.93); }
+
+    @media (pointer: coarse), (max-width: 860px) {
+      .touch-pad { display: flex; }
+      .controls-hint, .standings, .combat-dock, #hud-fps, #btn-race-map { display: none !important; }
+      .top-bar { flex-wrap: wrap; row-gap: 6px; }
+      .top-bar > .card { padding: 5px 8px; }
+      .top-bar > .card button { padding: 5px 7px; font-size: 11px; }
+      .pills-wrap { order: 3; flex: 1 0 100%; max-width: 100%; }
+      .zone-pill { height: 15px; }
+      .pill-lbl { font-size: 8px; }
+      .rank-big { font-size: 19px; }
+      .speedo {
+        bottom: auto; top: calc(86px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: auto;
+        min-width: 82px; padding: 5px 8px; text-align: left;
+      }
+      .kmh { font-size: 19px; }
+      .minimap-wrap { top: calc(86px + var(--safe-t)); right: calc(8px + var(--safe-r)); padding: 4px; }
+      #hud-minimap { width: 64px; height: 82px; }
+      .garage-card { width: 100%; max-height: 62dvh; }
+      #garage-overlay { align-items: flex-end; justify-content: center; background: linear-gradient(180deg, transparent 0%, rgba(11,17,32,0.55) 100%); }
+    }
+
+    .banner {
+      position: fixed; top: 50%; left: 50%; transform: translate(-50%, -50%); z-index: 28;
+      background: rgba(11, 17, 32, 0.96); border: 2px solid var(--gold); border-radius: 18px;
+      padding: 20px 24px; text-align: center; display: none; width: min(360px, 92vw);
+    }
+    .banner h2 { font-size: 22px; color: var(--gold); margin-bottom: 6px; }
+    #finish-table { margin: 12px 0; padding: 8px 12px; background: rgba(30,41,59,0.75); border-radius: 10px; }
+
+    /* Bold Centered Showcase Progression Banner ('P' Hotkey) */
+    #showcase-banner {
+      position: fixed; left: 50%; top: 20%; transform: translate(-50%, -50%) scale(0.94);
+      z-index: 23; pointer-events: none; opacity: 0; transition: opacity 0.28s ease, transform 0.28s ease;
+      background: rgba(8, 12, 22, 0.86); backdrop-filter: blur(10px);
+      border: 1.5px solid rgba(251, 191, 36, 0.82); border-radius: 14px;
+      padding: 12px 24px; text-align: center; box-shadow: 0 18px 46px rgba(0, 0, 0, 0.65);
+      max-width: 88vw;
+    }
+    #showcase-banner.show { opacity: 1; transform: translate(-50%, -50%) scale(1); }
+    #showcase-step { font-size: 11px; font-weight: 900; letter-spacing: 0.16em; text-transform: uppercase; color: var(--gold); }
+    #showcase-text { font-size: clamp(15px, 2.6vw, 23px); font-weight: 900; color: #fff; margin-top: 3px; }
+  </style>
+</head>
+<body>
+  <canvas id="app"></canvas>
+
+  <!-- Windshield FX Overlays -->
+  <div class="fx-overlay" id="fx-dahi"></div>
+  <div id="fx-wiper"></div>
+  <div class="fx-overlay" id="fx-smoke"></div>
+  <div class="fx-overlay" id="fx-electric"></div>
+
+  <!-- 1. GAME HOME SCREEN — DOODH MANDI RACE -->
+  <div id="home-overlay">
+    <div class="home-top">
+      <div class="home-brand">
+        <div class="home-title">DOODH MANDI RACE</div>
+        <div class="home-sub">Karachi 3D Milk Truck Rally • Cattle Colony → Malir Canal → Milk Mandi</div>
+      </div>
+      <div style="display:flex; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+        <button id="btn-home-mute" class="active">🔊 SFX</button>
+        <button id="btn-home-time">🌅 Golden Hour</button>
+      </div>
+    </div>
+
+    <div class="home-bottom">
+      <div class="home-hint">👆 Drag / Swipe to Spin Truck 360° • Scroll / Pinch to Zoom</div>
+      <div class="home-truck-strip" id="home-trucks"></div>
+      <div class="home-actions">
+        <button class="primary-cta home-play-btn" id="btn-home-play">▶ PLAY RACE</button>
+        <button class="home-sec-btn" id="btn-home-garage">🚛 GARAGE</button>
+        <button class="home-sec-btn" id="btn-home-inspect">🔄 360° TRUCK</button>
+        <button class="home-sec-btn" id="btn-home-map">🗺️ 3D MAP</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- 2. FULL GARAGE & LOADOUT CUSTOMIZER -->
+  <div id="garage-overlay">
+    <div class="garage-card">
+      <div class="garage-hdr">
+        <div class="brand-title">🚛 DOODH MANDI GARAGE</div>
+        <button id="btn-garage-home">← Home</button>
+      </div>
+
+      <div class="sec-lbl">1. Choose Your Dairy Truck (6 Karachi Dairies):</div>
+      <div class="btn-row" id="g-trucks"></div>
+
+      <div class="sec-lbl">2. Front Style Attachment:</div>
+      <div class="btn-row" id="g-mods"></div>
+
+      <div class="sec-lbl">3. Race Mode:</div>
+      <div class="btn-row" id="g-modes"></div>
+      <div class="mode-desc" id="g-mode-desc"></div>
+
+      <div class="sec-lbl">4. Slot 1 Primary Mount:</div>
+      <div class="btn-row" id="g-primary"></div>
+
+      <div class="sec-lbl">5. Time of Day & Karachi Atmosphere:</div>
+      <div class="btn-row" id="g-time"></div>
+
+      <div class="sec-lbl">6. Graphics Preset (60 FPS Mobile & Desktop):</div>
+      <div class="btn-row" id="g-presets"></div>
+
+      <div id="g-baked-sec" style="display:none;">
+        <div class="sec-lbl" style="color:#38bdf8;">7. Bullet Baked Physics Preview:</div>
+        <div class="btn-row">
+          <button id="btn-baked-swerve">Overtake Roll</button>
+          <button id="btn-baked-spill">Rear Can Spill</button>
+          <button id="btn-baked-rollover" style="background:#991b1b; border-color:#f87171;">90° Rollover</button>
+        </div>
+      </div>
+
+      <div style="display:flex; gap:6px; margin-top:10px;">
+        <button id="btn-garage-inspect" style="flex:1; border-color:#38bdf8;">🔄 360° Inspect</button>
+        <button id="btn-garage-map" style="flex:1; border-color:#34d399;">🗺️ 3D Map View</button>
+      </div>
+      <button class="primary-cta start-cta" id="btn-start-race">START KARACHI RACE →</button>
+    </div>
+  </div>
+
+  <!-- 3. FULL 360° FREE TRUCK INSPECTOR OVERLAY -->
+  <div id="inspect-overlay">
+    <div class="viewer-bar">
+      <div style="font-weight:900; color:#fbbf24; font-size:14px;" id="inspect-truck-name">🔄 360° TRUCK INSPECT</div>
+      <div style="font-size:11px; color:#cbd5e1;">Drag to Orbit • Scroll/Pinch to Zoom</div>
+      <div style="display:flex; gap:6px;">
+        <button id="btn-inspect-race" class="primary-cta" style="padding:6px 12px;">▶ RACE</button>
+        <button id="btn-inspect-back">✕ Back</button>
+      </div>
+    </div>
+    <div class="viewer-bottom">
+      <button data-angle="front34">Front 3/4</button>
+      <button data-angle="front">Front</button>
+      <button data-angle="sideL">Left Side</button>
+      <button data-angle="sideR">Right Side</button>
+      <button data-angle="rear">Rear Cans</button>
+      <button data-angle="tire">Wheel Close-Up</button>
+      <button data-angle="top">Top View</button>
+      <button id="btn-inspect-auto" class="active">Auto-Spin</button>
+    </div>
+  </div>
+
+  <!-- 4. FULL 3D KARACHI MAP VIEWER (From Home OR Live Mid-Race!) -->
+  <div id="mapview-overlay">
+    <div class="viewer-bar">
+      <div style="font-weight:900; color:#34d399; font-size:14px;">🗺️ KARACHI 3D MAP EXPLORER (2.6 KM)</div>
+      <div style="font-size:11px; color:#cbd5e1;">Drag to Orbit • Right-Drag Pan • Zoom</div>
+      <button id="btn-map-close" class="primary-cta" style="padding:6px 14px;">← Close Map</button>
+    </div>
+    <div class="viewer-bottom">
+      <button data-zone="overview" class="active">Full Map</button>
+      <button data-zone="player">📍 My Truck</button>
+      <button data-zone="farms">1. Cattle Colony</button>
+      <button data-zone="canal">2. Flooded Canal</button>
+      <button data-zone="bazaar">3. Karachi Bazaar</button>
+    </div>
+  </div>
+
+  <!-- 3-2-1-CHALO! Countdown -->
+  <div id="countdown-overlay"></div>
+
+  <!-- 5. IN-RACE HUD -->
+  <div id="race-hud">
+    <div class="top-bar">
+      <div class="card">
+        <div style="display:flex; align-items:baseline; gap:7px;">
+          <div class="rank-big" id="hud-rank">P1</div>
+          <div id="hud-progress-pct" style="font-weight:800; color:#e2e8f0;">0%</div>
+          <div id="hud-spilled" style="font-size:10px; color:#fda4af; font-weight:700;">Cans: 0</div>
+        </div>
+        <div class="standings" id="hud-standings"></div>
+      </div>
+
+      <div class="pills-wrap">
+        <div class="pills-row">
+          <div class="zone-pill active-zone" id="pill-1"><div class="pill-fill" id="pill-1-fill"></div><div class="pill-lbl">1. FARMS</div></div>
+          <div class="zone-pill" id="pill-2"><div class="pill-fill" id="pill-2-fill"></div><div class="pill-lbl">2. CANAL</div></div>
+          <div class="zone-pill" id="pill-3"><div class="pill-fill" id="pill-3-fill"></div><div class="pill-lbl">3. MANDI</div></div>
+        </div>
+      </div>
+
+      <div class="card">
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px;">
+          <span style="font-weight:800; color:#fbbf24; font-size:10px;" id="hud-fps">60 FPS</span>
+          <button id="btn-cam-cycle" style="background:#1e3a8a; border-color:#60a5fa;" title="Switch Camera [V]">📷 Chase</button>
+          <button id="btn-race-map" style="background:#065f46; border-color:#34d399;" title="3D Map View [M]">🗺️ Map</button>
+          <button id="btn-autogas" title="Toggle Auto-Gas for Mobile">🚗 Auto</button>
+          <button id="btn-mute" class="active">🔊</button>
+          <button id="btn-gfx-toggle" style="background:#0284c7; border-color:#38bdf8;">⚙️</button>
+          <button id="btn-open-garage">🏠</button>
+        </div>
+        <div class="gfx-drawer" id="gfx-drawer">
+          <div class="btn-row" style="margin-top:0; margin-bottom:6px;">
+            <button id="btn-restart" style="background:#059669; border-color:#34d399; flex:1;">↻ Restart</button>
+            <button id="btn-drawer-garage" style="flex:1;">🚛 Garage</button>
+          </div>
+          <div class="sec-lbl">Time of Day:</div>
+          <div class="btn-row" id="time-buttons"></div>
+          <div class="sec-lbl">Graphics Preset:</div>
+          <div class="btn-row" id="preset-buttons"></div>
+          <div style="display:flex; align-items:center; justify-content:space-between; margin-top:6px;">
+            <div class="sec-lbl" style="margin:0;">12-Layer Realism:</div>
+            <button id="btn-showcase-reel" style="background:#b45309; border-color:#fbbf24; font-size:10px; padding:3px 7px;">▶ Reel [P]</button>
+          </div>
+          <div class="layer-grid" id="layer-toggles"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Tap-to-Expand 2D Live Mini-Map -->
+    <div class="minimap-wrap" id="minimap-box" title="Tap for Full 3D Map [M]">
+      <canvas id="hud-minimap" width="120" height="156"></canvas>
+      <div class="minimap-lbl">🗺️ TAP 3D MAP</div>
+    </div>
+
+    <div id="showcase-banner">
+      <div id="showcase-step"></div>
+      <div id="showcase-text"></div>
+    </div>
+
+    <div class="toast" id="hud-toast"></div>
+
+    <!-- Desktop Bottom Combat + Rear-View Look-Back Dock -->
+    <div class="combat-dock" id="combat-dock">
+      <div class="slot ready" id="slot-primary">
+        <div class="slot-key">FIRE [F]</div>
+        <div class="slot-name" id="slot-primary-name">🥛 CAN TOSS</div>
+      </div>
+      <div class="slot" id="slot-special">
+        <div class="slot-key">SPECIAL [G]</div>
+        <div class="slot-name" id="slot-special-name">Collect Crate</div>
+      </div>
+      <div class="slot" id="slot-rage">
+        <div class="slot-key" id="slot-rage-lbl">OVERDRIVE RAGE</div>
+        <div class="rage-bar"><div class="rage-fill" id="hud-rage"></div></div>
+      </div>
+      <div class="slot ready" id="slot-horn">
+        <div class="slot-key">HORN [H]</div>
+        <div class="slot-name">📢 SHOCK</div>
+      </div>
+      <div class="slot ready" id="slot-lookback" style="border-color:#38bdf8;">
+        <div class="slot-key">HOLD [C]</div>
+        <div class="slot-name">👁️ BACK</div>
+      </div>
+    </div>
+
+    <div class="speedo">
+      <div class="kmh" id="hud-kmh">0</div>
+      <div style="font-size:9px; color:#94a3b8; font-weight:800;">KM/H • TURBO</div>
+      <div class="boost-track"><div class="boost-fill" id="hud-boost"></div></div>
+    </div>
+
+    <div class="controls-hint">
+      <strong>WASD</strong> Drive • <strong>SHIFT</strong> Turbo • <strong>V</strong> Camera (Chase/360°/Hood/Map) • <strong>C</strong> Look Back • <strong>M</strong> 3D Map • <strong>F/G/H</strong> Combat
+    </div>
+
+    <!-- Ergonomic Mobile Thumb Touch Controls -->
+    <div class="touch-pad">
+      <div class="touch-col">
+        <div class="touch-row">
+          <button class="touch-btn mini-btn" id="t-slam" style="border-color:#fb923c;">💥 SLAM</button>
+          <button class="touch-btn mini-btn" id="t-back" style="border-color:#38bdf8;">👁️ BACK</button>
+          <button class="touch-btn mini-btn" id="t-horn" style="border-color:#fde047;">📢</button>
+        </div>
+        <div class="touch-row">
+          <button class="touch-btn steer-btn" id="t-left">◀</button>
+          <button class="touch-btn steer-btn" id="t-right">▶</button>
+        </div>
+      </div>
+
+      <div class="touch-col" style="align-items:flex-end;">
+        <div class="touch-row">
+          <button class="touch-btn mini-btn" id="t-fire" style="border-color:#ef4444;">🔥 FIRE</button>
+          <button class="touch-btn mini-btn" id="t-spec" style="border-color:#38bdf8;">⚡ SPEC</button>
+          <button class="touch-btn mini-btn" id="t-boost" style="border-color:#f59e0b;">🚀 NOS</button>
+        </div>
+        <div class="touch-row">
+          <button class="touch-btn brake-btn" id="t-brake">BRAKE</button>
+          <button class="touch-btn gas-btn" id="t-gas">GAS</button>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- 6. POST-RACE PODIUM -->
+  <div class="banner" id="finish-banner">
+    <h2 id="finish-title">FINISH!</h2>
+    <p id="finish-sub" style="font-size:12px; color:#cbd5e1;"></p>
+    <div id="finish-table"></div>
+    <div style="display:flex; justify-content:center; gap:8px; margin-top:10px;">
+      <button id="btn-race-again" class="primary-cta" style="padding:9px 16px; font-size:13px;">↻ Race Again</button>
+      <button id="btn-finish-garage" style="padding:9px 14px; font-size:13px;">🏠 Home</button>
+    </div>
+  </div>
+
+  <script type="module" src="/src/main.js"></script>
+</body>
+</html>

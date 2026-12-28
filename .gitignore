@@ -1,0 +1,8 @@
+node_modules/
+dist/
+.vercel/
+raw_assets/
+test_captures/
+*.log
+.DS_Store
+Thumbs.db

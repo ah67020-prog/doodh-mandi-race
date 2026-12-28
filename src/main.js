@@ -1,0 +1,1038 @@
+import * as THREE from 'three';
+import { Engine } from './core/Engine.js';
+import { Input } from './core/Input.js';
+import { AudioManager } from './core/AudioManager.js';
+import { TrackBuilder } from './world/TrackBuilder.js';
+import { EnvironmentProps } from './world/EnvironmentProps.js';
+import { TrafficManager } from './world/TrafficManager.js';
+import { SketchfabLoader } from './world/SketchfabLoader.js';
+import { COMPETITORS } from './config/competitors.js';
+import { VehicleFactory } from './vehicles/VehicleFactory.js';
+import { PlayerController } from './vehicles/PlayerController.js';
+import { AIRacer } from './vehicles/AIRacer.js';
+import { createBakedTruckAnimator } from './vehicles/threejs_truck_physics.js';
+import { PRIMARY_WEAPONS } from './combat/WeaponConfig.js';
+import { PickupManager } from './combat/PickupManager.js';
+import { WeaponManager } from './combat/WeaponManager.js';
+import { DustParticles } from './vfx/DustParticles.js';
+import { PlanarWater } from './vfx/PlanarWater.js';
+import { TireTracks } from './vfx/TireTracks.js';
+import { VisualStack, TIME_PRESETS } from './vfx/VisualStack.js';
+import { HUD } from './ui/HUD.js';
+
+const canvas = document.getElementById('app');
+
+const engine = new Engine(canvas);
+const input = new Input(canvas);
+const audio = new AudioManager();
+const track = new TrackBuilder(engine);
+engine.scene.add(track.group);
+
+const envProps = new EnvironmentProps(engine, track);
+engine.scene.add(envProps.group);
+
+const traffic = new TrafficManager(engine, track, 36);
+engine.scene.add(traffic.group);
+
+const sketchfab = new SketchfabLoader(engine);
+
+const pickups = new PickupManager(track);
+engine.scene.add(pickups.group);
+
+const weapons = new WeaponManager(engine, track, audio);
+engine.scene.add(weapons.group);
+
+const dustParticles = new DustParticles(520, 160);
+engine.scene.add(dustParticles.mesh);
+
+const planarWater = new PlanarWater(track);
+engine.scene.add(planarWater.group);
+
+const tireTracks = new TireTracks(track, 420);
+engine.scene.add(tireTracks.mesh);
+
+const visualStack = new VisualStack(engine, track, dustParticles, planarWater, tireTracks, traffic, envProps);
+const factory = new VehicleFactory(engine);
+
+const CAMERA_MODES = [
+  { id: 'CHASE', label: 'Chase' },
+  { id: 'ORBIT', label: '360°' },
+  { id: 'HOOD', label: 'Hood' },
+  { id: 'AERIAL', label: 'MapCam' },
+];
+
+const isMobileViewport = window.matchMedia('(pointer: coarse), (max-width: 860px)').matches;
+
+// Game, Home, Garage, 360° Inspector & 3D Map State
+const state = {
+  screen: 'HOME', // 'HOME' | 'GARAGE' | 'INSPECT' | 'MAP_VIEW' | 'COUNTDOWN' | 'RACING'
+  prevScreen: 'HOME',
+  playerDairyId: COMPETITORS[0].id,
+  frontMod: COMPETITORS[0].frontMod,
+  mode: 'DESI_CHAOS',
+  primaryWeapon: 'MILK_CAN_TOSS',
+  timeOfDay: 'GOLDEN_HOUR',
+  preset: isMobileViewport ? 'MEDIUM' : 'HIGH',
+  layers: visualStack.layers,
+  cameraModeIdx: 0,
+  autoGas: isMobileViewport, // Mobile starts with easy Auto-Gas ON (one-tap toggleable!)
+};
+input.setAutoGas(state.autoGas);
+
+// 360° Interactive Truck Orbit Camera State
+const truckOrbit = {
+  yaw: 0.58,
+  pitch: 0.24,
+  dist: 7.4,
+  targetY: 1.32,
+  autoSpin: true,
+};
+
+// Full 3D Map Viewer Orbit/Pan State
+const mapOrbit = {
+  target: new THREE.Vector3(0, 2, -1250),
+  yaw: 0.45,
+  pitch: 0.88,
+  dist: 980,
+};
+
+// In-Race 360° Orbit Camera State (when user selects 360° Camera mode mid-race)
+const raceOrbit = {
+  yaw: Math.PI,
+  pitch: 0.26,
+  dist: 8.4,
+};
+
+// Floating 3D Map Beacon Pins (shown only in MAP_VIEW so every truck is visible from 900m altitude!)
+const mapBeaconGroup = new THREE.Group();
+mapBeaconGroup.visible = false;
+engine.scene.add(mapBeaconGroup);
+const mapBeacons = [];
+
+let player = null;
+let aiRacers = [];
+let allRacers = [];
+let bakedPreviewRoot = null;
+let bakedAnimator = null;
+let raceElapsed = 0;
+let countdownTimer = 0;
+let lastCountdownStep = -1;
+let potholeCooldown = 0;
+let smokeTick = 0;
+let topSpeedKmh = 0;
+
+// Unlock procedural Web Audio on first gesture (strictly NO background music)
+window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
+window.addEventListener('keydown', () => audio.unlock(), { once: true });
+
+// Mobile ergonomic touch bindings + Desktop Look-Back hold button
+input.bindTouchButton(document.getElementById('t-left'), 'left');
+input.bindTouchButton(document.getElementById('t-right'), 'right');
+input.bindTouchButton(document.getElementById('t-gas'), 'throttle');
+input.bindTouchButton(document.getElementById('t-brake'), 'brake');
+input.bindTouchButton(document.getElementById('t-boost'), 'boost');
+input.bindTouchButton(document.getElementById('t-fire'), 'fire', 'fire');
+input.bindTouchButton(document.getElementById('t-spec'), null, 'special');
+input.bindTouchButton(document.getElementById('t-slam'), null, 'slamRight');
+input.bindTouchButton(document.getElementById('t-horn'), 'horn', 'horn');
+input.bindTouchButton(document.getElementById('t-back'), 'lookBack');
+input.bindTouchButton(document.getElementById('slot-lookback'), 'lookBack');
+
+const hud = new HUD({
+  onSelectDairy: (id) => {
+    state.playerDairyId = id;
+    const cfg = COMPETITORS.find((c) => c.id === id) || COMPETITORS[0];
+    state.frontMod = cfg.frontMod;
+    spawnGrid();
+    hud.renderGarageOptions(state);
+  },
+  onSelectFrontMod: (modFile) => {
+    state.frontMod = modFile;
+    if (player) player.truck.setFrontMod(modFile);
+    hud.renderGarageOptions(state);
+  },
+  onSelectMode: (modeId) => {
+    state.mode = modeId;
+    pickups.setMode(modeId);
+    weapons.setMode(modeId);
+    if (modeId === 'DESI_CHAOS' && PRIMARY_WEAPONS[state.primaryWeapon]?.modeReq === 'FULL_GUNS') {
+      state.primaryWeapon = 'MILK_CAN_TOSS';
+    }
+    hud.renderGarageOptions(state);
+  },
+  onSelectPrimary: (weaponId) => {
+    state.primaryWeapon = weaponId;
+    hud.renderGarageOptions(state);
+  },
+  onSelectTimeOfDay: (timeId) => {
+    state.timeOfDay = timeId;
+    visualStack.applyTimePreset(timeId);
+    hud.renderGarageOptions(state);
+  },
+  onCycleTimeOfDay: () => {
+    const keys = Object.keys(TIME_PRESETS);
+    const nextIdx = (keys.indexOf(state.timeOfDay) + 1) % keys.length;
+    state.timeOfDay = keys[nextIdx];
+    visualStack.applyTimePreset(state.timeOfDay);
+    hud.renderGarageOptions(state);
+  },
+  onSelectPreset: (presetId) => {
+    state.preset = presetId;
+    visualStack.applyPreset(presetId);
+    state.layers = visualStack.layers;
+    hud.renderGarageOptions(state);
+  },
+  onToggleLayer: (key) => {
+    visualStack.toggleLayer(key);
+    state.layers = visualStack.layers;
+  },
+  onStartRace: () => startRaceCountdown(),
+  onOpenHome: () => openHome(),
+  onOpenGarage: () => openGarage(),
+  onOpenInspect: () => openInspect(),
+  onOpenMapView: () => openMapView(),
+  onCloseViewer: () => closeViewer(),
+  onToggleInspectAuto: () => {
+    truckOrbit.autoSpin = !truckOrbit.autoSpin;
+    return truckOrbit.autoSpin;
+  },
+  onInspectPreset: (angleId) => applyInspectPreset(angleId),
+  onMapZonePreset: (zoneId) => applyMapZonePreset(zoneId),
+  onCycleCamera: () => cycleRaceCamera(),
+  onToggleAutoGas: () => {
+    state.autoGas = !state.autoGas;
+    input.setAutoGas(state.autoGas);
+    hud.showToast(state.autoGas ? 'AUTO-GAS: ON (Steer & Boost freely!)' : 'AUTO-GAS: OFF (Manual GAS pedal)', 'bonus');
+    return state.autoGas;
+  },
+  onRestart: () => startRaceCountdown(),
+  onToggleMute: () => {
+    audio.unlock();
+    const next = !audio.muted;
+    audio.setMuted(next);
+    return next;
+  },
+  onFirePrimary: () => triggerPrimaryFire(),
+  onUseSpecial: () => triggerSpecialUse(),
+  onHorn: () => triggerHorn(),
+  onPlayBakedClip: (clipName) => playGarageBakedClip(clipName),
+  onToggleShowcase: () => toggleShowcaseReel(),
+});
+
+hud.initMiniMap(track);
+hud.syncAutoGasUI(state.autoGas);
+
+function applyInspectPreset(angleId) {
+  truckOrbit.autoSpin = false;
+  const autoBtn = document.getElementById('btn-inspect-auto');
+  if (autoBtn) autoBtn.classList.remove('active');
+  switch (angleId) {
+    case 'front':
+      truckOrbit.yaw = Math.PI;
+      truckOrbit.pitch = 0.16;
+      truckOrbit.dist = 6.2;
+      truckOrbit.targetY = 1.35;
+      break;
+    case 'sideL':
+      truckOrbit.yaw = -Math.PI * 0.5;
+      truckOrbit.pitch = 0.14;
+      truckOrbit.dist = 7.0;
+      truckOrbit.targetY = 1.3;
+      break;
+    case 'sideR':
+      truckOrbit.yaw = Math.PI * 0.5;
+      truckOrbit.pitch = 0.14;
+      truckOrbit.dist = 7.0;
+      truckOrbit.targetY = 1.3;
+      break;
+    case 'rear':
+      truckOrbit.yaw = 0.0;
+      truckOrbit.pitch = 0.22;
+      truckOrbit.dist = 6.0;
+      truckOrbit.targetY = 1.45;
+      break;
+    case 'tire':
+      truckOrbit.yaw = -2.25;
+      truckOrbit.pitch = 0.08;
+      truckOrbit.dist = 3.4;
+      truckOrbit.targetY = 0.55;
+      break;
+    case 'top':
+      truckOrbit.yaw = 0.4;
+      truckOrbit.pitch = 1.28;
+      truckOrbit.dist = 8.8;
+      truckOrbit.targetY = 1.1;
+      break;
+    case 'front34':
+    default:
+      truckOrbit.yaw = 2.48;
+      truckOrbit.pitch = 0.24;
+      truckOrbit.dist = 7.2;
+      truckOrbit.targetY = 1.32;
+      break;
+  }
+}
+
+function applyMapZonePreset(zoneId) {
+  if (zoneId === 'player' && player) {
+    mapOrbit.target.copy(player.worldPos);
+    mapOrbit.dist = 140;
+    mapOrbit.pitch = 0.72;
+    mapOrbit.yaw = 0.45;
+  } else if (zoneId === 'farms') {
+    const f = track.getFrameAt(0.18);
+    mapOrbit.target.copy(f.pos);
+    mapOrbit.dist = 240;
+    mapOrbit.pitch = 0.65;
+    mapOrbit.yaw = 0.52;
+  } else if (zoneId === 'canal') {
+    const f = track.getFrameAt(0.50);
+    mapOrbit.target.copy(f.pos);
+    mapOrbit.dist = 210;
+    mapOrbit.pitch = 0.62;
+    mapOrbit.yaw = -0.45;
+  } else if (zoneId === 'bazaar') {
+    const f = track.getFrameAt(0.82);
+    mapOrbit.target.copy(f.pos);
+    mapOrbit.dist = 230;
+    mapOrbit.pitch = 0.66;
+    mapOrbit.yaw = 0.35;
+  } else {
+    const mid = track.getFrameAt(0.48).pos;
+    mapOrbit.target.copy(mid);
+    mapOrbit.dist = 1150;
+    mapOrbit.pitch = 0.92;
+    mapOrbit.yaw = 0.52;
+  }
+}
+
+function cycleRaceCamera() {
+  state.cameraModeIdx = (state.cameraModeIdx + 1) % CAMERA_MODES.length;
+  const cm = CAMERA_MODES[state.cameraModeIdx];
+  hud.updateCameraLabel(cm.label);
+  hud.showToast(`CAMERA: ${cm.label}${cm.id === 'ORBIT' ? ' (Drag screen to spin around truck!)' : ''}`, 'bonus');
+}
+
+function toggleShowcaseReel() {
+  const started = visualStack.toggleShowcaseMode();
+  const btn = document.getElementById('btn-showcase-reel');
+  if (btn) btn.textContent = started ? '■ Stop [P]' : '▶ Reel [P]';
+}
+
+visualStack.onShowcaseBanner = (stepLbl, txt) => {
+  hud.showShowcaseBanner(stepLbl, txt);
+  if (!stepLbl && !txt) {
+    const btn = document.getElementById('btn-showcase-reel');
+    if (btn) btn.textContent = '▶ Reel [P]';
+  }
+};
+visualStack.onLayersChanged = (layers) => {
+  state.layers = layers;
+  hud.syncLayerCheckboxes(layers);
+};
+
+async function playGarageBakedClip(clipName) {
+  const cfg = COMPETITORS.find((c) => c.id === state.playerDairyId);
+  if (!cfg || !cfg.bakedPhysicsGlb || !player) return;
+
+  hud.showToast('Loading 103-channel Bullet Baked Physics GLB...', 'bonus');
+  try {
+    clearBakedPreview();
+    const gltf = await engine.loadGLB(cfg.bakedPhysicsGlb);
+    bakedPreviewRoot = gltf.scene;
+    bakedPreviewRoot.traverse((o) => {
+      if (o.isMesh) {
+        o.castShadow = true;
+        o.receiveShadow = true;
+      }
+    });
+    const f = track.getFrameAt(player.u);
+    bakedPreviewRoot.position.copy(f.pos).add(new THREE.Vector3(0, 0.04, 0));
+    const lookTarget = f.pos.clone().add(f.tangent);
+    const mat4 = new THREE.Matrix4().lookAt(f.pos, lookTarget, f.normal);
+    bakedPreviewRoot.quaternion.setFromRotationMatrix(mat4);
+    bakedPreviewRoot.rotateY(Math.PI);
+
+    player.truck.root.visible = false;
+    engine.scene.add(bakedPreviewRoot);
+    bakedAnimator = createBakedTruckAnimator(gltf);
+    if (clipName === 'overtakeSwerve') bakedAnimator.playOvertakeSwerve();
+    else if (clipName === 'rearCanSpill') bakedAnimator.playHighSpeedRearCanSpill();
+    else if (clipName === 'sideRollover') bakedAnimator.playSideRolloverCrash();
+    audio.playImpactCrunch(clipName === 'sideRollover');
+    hud.showToast(`Playing Bullet Baked Clip: ${clipName}`, 'bonus');
+  } catch (err) {
+    hud.showToast(`Baked GLB error: ${err.message}`, 'hit');
+  }
+}
+
+function clearBakedPreview() {
+  if (bakedPreviewRoot) {
+    engine.scene.remove(bakedPreviewRoot);
+    bakedPreviewRoot = null;
+  }
+  bakedAnimator = null;
+  if (player) player.truck.root.visible = true;
+}
+
+function rebuildMapBeacons() {
+  while (mapBeaconGroup.children.length) mapBeaconGroup.remove(mapBeaconGroup.children[0]);
+  mapBeacons.length = 0;
+
+  const pinGeo = new THREE.ConeGeometry(8, 22, 8);
+  pinGeo.rotateX(Math.PI);
+  for (const r of allRacers) {
+    const isMe = r === player;
+    const mat = new THREE.MeshBasicMaterial({
+      color: isMe ? 0xfde047 : new THREE.Color(r.truck.config.livery.badgeColor || '#38bdf8'),
+    });
+    const pin = new THREE.Mesh(pinGeo, mat);
+    pin.scale.setScalar(isMe ? 1.45 : 1.0);
+    mapBeaconGroup.add(pin);
+    mapBeacons.push({ racer: r, pin });
+  }
+}
+
+function clearRacers() {
+  clearBakedPreview();
+  for (const r of allRacers) {
+    engine.scene.remove(r.truck.root);
+  }
+  player = null;
+  aiRacers = [];
+  allRacers = [];
+  visualStack.contactShadows = [];
+  visualStack.headlightCones = [];
+}
+
+function spawnGrid() {
+  clearRacers();
+
+  const playerCfg = COMPETITORS.find((c) => c.id === state.playerDairyId) || COMPETITORS[0];
+  const playerTruck = factory.createTruck(playerCfg, {
+    showNameplate: false,
+    frontModOverride: state.frontMod,
+  });
+  engine.scene.add(playerTruck.root);
+  player = new PlayerController(playerTruck, track, input);
+
+  const gridSlots = [
+    { u: 0.024, lane: -3.2 },
+    { u: 0.028, lane: 3.2 },
+    { u: 0.032, lane: -1.8 },
+    { u: 0.036, lane: 2.2 },
+    { u: 0.040, lane: -3.6 },
+  ];
+
+  const rivals = COMPETITORS.filter((c) => c.id !== playerCfg.id);
+  rivals.forEach((cfg, idx) => {
+    const slot = gridSlots[idx % gridSlots.length];
+    const aiTruck = factory.createTruck(cfg, { showNameplate: true });
+    engine.scene.add(aiTruck.root);
+    aiRacers.push(new AIRacer(aiTruck, track, slot.u, slot.lane));
+  });
+
+  allRacers = [player, ...aiRacers];
+  rebuildMapBeacons();
+  visualStack.attachTruckVisualLayers(allRacers);
+  visualStack.applyAllLayers();
+}
+
+function resetRaceEntities() {
+  if (player) player.reset();
+  aiRacers.forEach((ai) => ai.reset());
+  traffic.reset();
+  weapons.reset();
+  pickups.reset();
+  tireTracks.reset();
+}
+
+function openHome() {
+  state.screen = 'HOME';
+  mapBeaconGroup.visible = false;
+  hud.showCountdown('');
+  hud.setScreen('HOME');
+  truckOrbit.autoSpin = true;
+  truckOrbit.dist = isMobileViewport ? 8.6 : 7.4;
+  truckOrbit.pitch = 0.24;
+  truckOrbit.targetY = 1.32;
+  resetRaceEntities();
+}
+
+function openGarage() {
+  state.screen = 'GARAGE';
+  mapBeaconGroup.visible = false;
+  hud.showCountdown('');
+  hud.setScreen('GARAGE');
+  truckOrbit.dist = isMobileViewport ? 8.8 : 7.8;
+  resetRaceEntities();
+}
+
+function openInspect() {
+  if (state.screen !== 'INSPECT') state.prevScreen = state.screen;
+  state.screen = 'INSPECT';
+  mapBeaconGroup.visible = false;
+  hud.setScreen('INSPECT');
+  truckOrbit.yaw = 2.48;
+  truckOrbit.pitch = 0.22;
+  truckOrbit.dist = 6.8;
+  truckOrbit.targetY = 1.32;
+  truckOrbit.autoSpin = true;
+  const autoBtn = document.getElementById('btn-inspect-auto');
+  if (autoBtn) autoBtn.classList.add('active');
+}
+
+function openMapView() {
+  if (state.screen === 'MAP_VIEW') {
+    closeViewer();
+    return;
+  }
+  state.prevScreen = state.screen;
+  state.screen = 'MAP_VIEW';
+  mapBeaconGroup.visible = true;
+  if (engine.scene.fog && 'density' in engine.scene.fog) {
+    state.savedFogDensity = engine.scene.fog.density;
+    engine.scene.fog.density = 0.00022;
+  }
+  hud.setScreen('MAP_VIEW');
+  applyMapZonePreset(state.prevScreen === 'RACING' ? 'player' : 'overview');
+}
+
+function closeViewer() {
+  const backTo = state.prevScreen || 'HOME';
+  state.screen = backTo;
+  mapBeaconGroup.visible = false;
+  if (state.savedFogDensity !== undefined && engine.scene.fog && 'density' in engine.scene.fog) {
+    engine.scene.fog.density = state.savedFogDensity;
+    state.savedFogDensity = undefined;
+  }
+  if (backTo === 'HOME' || backTo === 'GARAGE') {
+    truckOrbit.dist = isMobileViewport ? 8.6 : 7.4;
+    truckOrbit.pitch = 0.24;
+    truckOrbit.targetY = 1.32;
+    truckOrbit.autoSpin = true;
+  }
+  hud.setScreen(backTo);
+}
+
+function startRaceCountdown() {
+  clearBakedPreview();
+  audio.unlock();
+  mapBeaconGroup.visible = false;
+  raceElapsed = 0;
+  topSpeedKmh = 0;
+  raceFpsSamples = [];
+  raceDcSamples = [];
+  logged10sTelemetry = false;
+  potholeCooldown = 0;
+  countdownTimer = 2.6;
+  lastCountdownStep = 4;
+  state.screen = 'COUNTDOWN';
+  state.cameraModeIdx = 0;
+  hud.updateCameraLabel(CAMERA_MODES[0].label);
+
+  hud.setScreen('COUNTDOWN');
+  hud.finishBanner.style.display = 'none';
+  resetRaceEntities();
+  pickups.setMode(state.mode);
+  weapons.setMode(state.mode);
+
+  const f0 = track.getFrameAt(player.u);
+  engine.camera.position.copy(f0.pos).addScaledVector(f0.tangent, -10.5).add(new THREE.Vector3(0, 4.4, 0));
+}
+
+function triggerPrimaryFire() {
+  if (!player || state.screen !== 'RACING' || state.mode === 'CLEAN') return;
+  const wId = player.overdriveTimer > 0 ? 'TWIN_GUNS' : state.primaryWeapon;
+  const cd = player.overdriveTimer > 0 ? 0.09 : PRIMARY_WEAPONS[wId].cooldown;
+  if (player.primaryCooldown > 0) return;
+  player.primaryCooldown = cd;
+  weapons.firePrimary(player, wId, allRacers, true, (m, k) => hud.showToast(m, k));
+}
+
+function triggerSpecialUse() {
+  if (!player || state.screen !== 'RACING' || state.mode === 'CLEAN' || !player.heldSpecial) return;
+  const sid = player.heldSpecial.id;
+  player.heldSpecial = null;
+  weapons.useSpecial(player, sid, allRacers, (m, k) => hud.showToast(m, k));
+}
+
+function triggerHorn() {
+  audio.unlock();
+  audio.playPressureHorn();
+  if (!player || state.screen !== 'RACING') return;
+  const ahead = weapons.findTargetAhead(player, allRacers, 65);
+  const swerved = traffic.triggerHornSwerve(player.u, ahead ? ahead.lateral : 0);
+  if (swerved > 0) hud.showToast(`PRESSURE HORN! ${swerved} Bikes/Rickshaws Swerved!`, 'bonus');
+}
+
+input.on('reset', () => {
+  if (state.screen === 'RACING' || state.screen === 'COUNTDOWN') startRaceCountdown();
+});
+input.on('showcase', () => toggleShowcaseReel());
+input.on('camCycle', () => {
+  if (state.screen === 'RACING' || state.screen === 'COUNTDOWN') cycleRaceCamera();
+});
+input.on('mapToggle', () => openMapView());
+input.on('fire', triggerPrimaryFire);
+input.on('special', triggerSpecialUse);
+input.on('horn', triggerHorn);
+input.on('slamLeft', () => {
+  if (player && state.screen === 'RACING' && player.slamCooldown <= 0) {
+    player.slamCooldown = 1.6;
+    weapons.performSideSlam(player, -1, aiRacers, (m, k) => hud.showToast(m, k));
+  }
+});
+input.on('slamRight', () => {
+  if (player && state.screen === 'RACING' && player.slamCooldown <= 0) {
+    player.slamCooldown = 1.6;
+    weapons.performSideSlam(player, 1, aiRacers, (m, k) => hud.showToast(m, k));
+  }
+});
+
+function resolveTruckCollisions() {
+  for (let i = 0; i < allRacers.length; i++) {
+    for (let j = i + 1; j < allRacers.length; j++) {
+      const a = allRacers[i];
+      const b = allRacers[j];
+      const longDist = Math.abs(a.u - b.u) * track.totalLength;
+      const latDist = a.lateral - b.lateral;
+      if (longDist < 5.3 && Math.abs(latDist) < 2.35) {
+        const push = latDist >= 0 ? 1 : -1;
+        a.lateral += push * 0.16;
+        b.lateral -= push * 0.16;
+        const relSpd = Math.abs(a.speed - b.speed);
+        if (a === player) {
+          player.applyImpulse(push * 4.2, 0.88, 1.8);
+          if (relSpd > 3.5) weapons.spillFallingCans(player, 1, 0.9, false);
+        }
+        if (b === player) {
+          player.applyImpulse(-push * 4.2, 0.88, 1.8);
+          if (relSpd > 3.5) weapons.spillFallingCans(player, 1, 0.9, false);
+        }
+        if (a !== player) {
+          a.applyImpulse(push * 3.8, 0.90, 0.5);
+          if (relSpd > 3.5) weapons.spillFallingCans(a, 1, 0.9, false);
+        }
+        if (b !== player) {
+          b.applyImpulse(-push * 3.8, 0.90, 0.5);
+          if (relSpd > 3.5) weapons.spillFallingCans(b, 1, 0.9, false);
+        }
+        audio.playImpactCrunch(false);
+      }
+    }
+  }
+}
+
+function checkPotholeHits(dt) {
+  if (potholeCooldown > 0) potholeCooldown = Math.max(0, potholeCooldown - dt);
+  const totalL = track.totalLength;
+
+  for (const ph of track.potholes) {
+    if (potholeCooldown <= 0 && player.speed > 7) {
+      const longM = Math.abs(player.u - ph.u) * totalL;
+      const latM = Math.abs(player.lateral - ph.lateral);
+      if (longM < ph.radius + 1.8 && latM < ph.radius + 0.85) {
+        potholeCooldown = 1.15;
+        player.applyImpulse((Math.random() < 0.5 ? -1 : 1) * 2.6, 0.84, 3.8);
+        weapons.spillFallingCans(player, 2, 1.05, false);
+        audio.playImpactCrunch(false);
+        hud.showToast('KHADDA! 2 Milk Cans Spilled!', 'hit');
+      }
+    }
+    for (const ai of aiRacers) {
+      const longM = Math.abs(ai.u - ph.u) * totalL;
+      const latM = Math.abs(ai.lateral - ph.lateral);
+      if (longM < ph.radius + 1.4 && latM < ph.radius + 0.7 && ai.slowTimer <= 0) {
+        ai.applyImpulse((Math.random() - 0.5) * 2.2, 0.86, 0.5);
+        weapons.spillFallingCans(ai, 1, 0.8, false);
+      }
+    }
+  }
+}
+
+function updateAICombat() {
+  if (state.mode === 'CLEAN') return;
+  for (const ai of aiRacers) {
+    if (ai.attackCooldown > 0 || ai.finished) continue;
+    const agg = ai.truck.config.stats.aggression || 0.75;
+    ai.attackCooldown = 4.5 + (1 - agg) * 5.0 + Math.random() * 3.0;
+
+    if (ai.heldSpecial) {
+      const sid = ai.heldSpecial.id;
+      ai.heldSpecial = null;
+      weapons.useSpecial(ai, sid, allRacers, (m, k) => hud.showToast(m, k));
+      continue;
+    }
+
+    const target = weapons.findTargetAhead(ai, allRacers, 60);
+    if (target && Math.random() < agg) {
+      let prim = ai.truck.config.combatStyle?.primary || 'MILK_CAN_TOSS';
+      if (state.mode === 'DESI_CHAOS' && PRIMARY_WEAPONS[prim]?.modeReq === 'FULL_GUNS') {
+        prim = 'MILK_CAN_TOSS';
+      }
+      weapons.firePrimary(ai, prim, allRacers, false, (m, k) => hud.showToast(m, k));
+    }
+  }
+}
+
+async function init() {
+  await Promise.all([sketchfab.loadAll(), factory.preload(COMPETITORS), weapons.init()]);
+  await Promise.all([envProps.populate(sketchfab), traffic.init(sketchfab)]);
+  console.info(
+    `[SKETCHFAB_LOADED] count=${sketchfab.loadedFiles.length} failed=${sketchfab.failedFiles.length}`
+  );
+  visualStack.applyPreset(state.preset);
+  state.layers = visualStack.layers;
+  spawnGrid();
+  hud.renderGarageOptions(state);
+  hud.setScreen('HOME');
+}
+
+let lastMs = performance.now();
+let fpsFrames = 0;
+let fpsAccum = 0;
+let currentFps = 60;
+let camYawLag = 0;
+let raceFpsSamples = [];
+let raceDcSamples = [];
+let logged10sTelemetry = false;
+const camTarget = new THREE.Vector3();
+const camDesired = new THREE.Vector3();
+
+function animate() {
+  requestAnimationFrame(animate);
+  const now = performance.now();
+  const dt = Math.min((now - lastMs) * 0.001, 0.05);
+  lastMs = now;
+
+  fpsFrames++;
+  fpsAccum += dt;
+  if (fpsAccum >= 0.5) {
+    currentFps = Math.round(fpsFrames / fpsAccum);
+    const dcNow = engine.getDrawCalls();
+    hud.updateFps(currentFps, dcNow);
+    if (state.screen === 'RACING' && !logged10sTelemetry) {
+      raceFpsSamples.push(currentFps);
+      raceDcSamples.push(dcNow);
+      if (raceElapsed >= 9.5) {
+        logged10sTelemetry = true;
+        const avgFps = Math.round(raceFpsSamples.reduce((a, b) => a + b, 0) / Math.max(1, raceFpsSamples.length));
+        const minFps = Math.min(...raceFpsSamples);
+        const avgDc = Math.round(raceDcSamples.reduce((a, b) => a + b, 0) / Math.max(1, raceDcSamples.length));
+        console.info(`[RACE_10S_TELEMETRY] avgFps=${avgFps} minFps=${minFps} avgDC=${avgDc}`);
+      }
+    }
+    fpsFrames = 0;
+    fpsAccum = 0;
+  }
+
+  track.update(dt);
+  envProps.update(dt);
+  const orb = input.consumeOrbitDeltas();
+
+  if (player) {
+    if (state.screen === 'HOME' || state.screen === 'GARAGE' || state.screen === 'INSPECT') {
+      engine.setSpeedBlur(0);
+      if (bakedAnimator) bakedAnimator.update(dt);
+
+      // Interactive 360° drag/swipe + scroll/pinch orbit around the selected Mazda!
+      if (orb.dragging || Math.abs(orb.yaw) > 0.0001 || Math.abs(orb.pitch) > 0.0001) {
+        truckOrbit.yaw += orb.yaw;
+        truckOrbit.pitch = THREE.MathUtils.clamp(truckOrbit.pitch + orb.pitch, 0.04, 1.38);
+      } else if (truckOrbit.autoSpin) {
+        truckOrbit.yaw += dt * (state.screen === 'INSPECT' ? 0.36 : 0.28);
+      }
+      if (Math.abs(orb.zoom) > 0.0001) {
+        truckOrbit.dist = THREE.MathUtils.clamp(truckOrbit.dist + orb.zoom * 0.45, 2.8, 16.0);
+      }
+
+      const cosP = Math.cos(truckOrbit.pitch);
+      const sinP = Math.sin(truckOrbit.pitch);
+      const sideOffset = state.screen === 'GARAGE' && !isMobileViewport ? -1.35 : 0;
+
+      engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, isMobileViewport ? 56 : 48, Math.min(1, dt * 6));
+      engine.camera.updateProjectionMatrix();
+
+      engine.camera.position.set(
+        player.worldPos.x + Math.sin(truckOrbit.yaw) * cosP * truckOrbit.dist + (sideOffset ? -sideOffset * 0.4 : 0),
+        player.worldPos.y + truckOrbit.targetY + sinP * truckOrbit.dist,
+        player.worldPos.z + Math.cos(truckOrbit.yaw) * cosP * truckOrbit.dist
+      );
+      engine.camera.lookAt(player.worldPos.x + sideOffset, player.worldPos.y + truckOrbit.targetY, player.worldPos.z);
+      engine.updateSunAnchor(player.worldPos);
+      dustParticles.update(dt, player, [], track);
+      planarWater.update(dt, player.worldPos, engine.scene.fog);
+      visualStack.update(player.worldPos, dt);
+    } else if (state.screen === 'MAP_VIEW') {
+      engine.setSpeedBlur(0);
+      // Full Interactive 3D Map Explorer Camera (orbit + pan + zoom over entire 2.6 km Karachi map!)
+      mapOrbit.yaw += orb.yaw;
+      mapOrbit.pitch = THREE.MathUtils.clamp(mapOrbit.pitch + orb.pitch, 0.22, 1.48);
+      if (Math.abs(orb.zoom) > 0.0001) {
+        mapOrbit.dist = THREE.MathUtils.clamp(mapOrbit.dist * (1 + orb.zoom * 0.06), 70, 1750);
+      }
+      if (Math.abs(orb.panX) > 0.001 || Math.abs(orb.panZ) > 0.001) {
+        const panScale = mapOrbit.dist * 0.0015;
+        const cosY = Math.cos(mapOrbit.yaw);
+        const sinY = Math.sin(mapOrbit.yaw);
+        mapOrbit.target.x -= (orb.panX * cosY + orb.panZ * sinY) * panScale;
+        mapOrbit.target.z -= (-orb.panX * sinY + orb.panZ * cosY) * panScale;
+      }
+
+      const cosP = Math.cos(mapOrbit.pitch);
+      const sinP = Math.sin(mapOrbit.pitch);
+      engine.camera.fov = 52;
+      engine.camera.far = 3600;
+      engine.camera.updateProjectionMatrix();
+      engine.camera.position.set(
+        mapOrbit.target.x + Math.sin(mapOrbit.yaw) * cosP * mapOrbit.dist,
+        mapOrbit.target.y + sinP * mapOrbit.dist,
+        mapOrbit.target.z + Math.cos(mapOrbit.yaw) * cosP * mapOrbit.dist
+      );
+      engine.camera.lookAt(mapOrbit.target);
+
+      // Float pulsing 3D beacon cones above all 6 trucks so they stand out across the entire map!
+      const bob = Math.sin(now * 0.006) * 4.5;
+      for (const b of mapBeacons) {
+        b.pin.position.set(b.racer.worldPos.x, b.racer.worldPos.y + 22 + bob, b.racer.worldPos.z);
+        b.pin.rotation.y += dt * 2.5;
+      }
+      engine.updateSunAnchor(mapOrbit.target);
+      visualStack.update(mapOrbit.target, dt);
+    } else {
+      // COUNTDOWN or RACING
+      if (engine.camera.far > 2000) {
+        engine.camera.far = 1600;
+        engine.camera.updateProjectionMatrix();
+      }
+
+      if (state.screen === 'COUNTDOWN') {
+        countdownTimer -= dt;
+        const step = Math.ceil(countdownTimer);
+        if (step !== lastCountdownStep && step > 0) {
+          lastCountdownStep = step;
+          hud.showCountdown(String(step));
+          audio.playCanClang(0.6);
+        }
+        if (countdownTimer <= 0) {
+          state.screen = 'RACING';
+          hud.showCountdown('CHALO!');
+          audio.playPressureHorn();
+          setTimeout(() => hud.showCountdown(''), 700);
+        }
+      }
+
+      const racing = state.screen === 'RACING';
+      if (racing) raceElapsed += dt;
+
+      player.update(dt, raceElapsed, racing);
+      topSpeedKmh = Math.max(topSpeedKmh, player.speedKmh);
+
+      if (racing) {
+        if (input.firing || player.overdriveTimer > 0) {
+          if (state.primaryWeapon === 'TWIN_GUNS' || state.primaryWeapon === 'MILK_JET' || player.overdriveTimer > 0) {
+            triggerPrimaryFire();
+          }
+        }
+        if (player.isBoosting) {
+          smokeTick -= dt;
+          if (smokeTick <= 0) {
+            smokeTick = 0.28;
+            weapons.spawnExhaustSmoke(player);
+          }
+        }
+      }
+
+      for (const ai of aiRacers) {
+        ai.update(dt, player.u, allRacers, raceElapsed, racing, traffic.vehicles);
+      }
+
+      if (racing) {
+        const trafficEvents = traffic.update(dt, player, aiRacers);
+        if (trafficEvents.playerHit) {
+          const heavy = trafficEvents.playerHit.heavy;
+          weapons.spillFallingCans(player, heavy ? 4 : 2, heavy ? 1.35 : 1.0, false);
+          audio.playImpactCrunch(heavy);
+          hud.showToast(`CRASH: ${trafficEvents.playerHit.label}! Milk Cans Spilled!`, 'hit');
+        } else if (trafficEvents.nearMiss) {
+          player.rage = Math.min(100, player.rage + 16);
+          hud.showToast(`NEAR MISS (${trafficEvents.nearMiss.label}) +TURBO & +RAGE!`, 'bonus');
+        }
+
+        pickups.update(dt, raceElapsed, player, aiRacers, (racer, spec, isPl) => {
+          racer.heldSpecial = spec;
+          if (isPl) hud.showToast(`PICKED UP: ${spec.icon} ${spec.label} [G]`, 'bonus');
+        });
+
+        updateAICombat();
+        weapons.update(dt, player, aiRacers, allRacers, (m, k) => hud.showToast(m, k));
+        checkPotholeHits(dt);
+        resolveTruckCollisions();
+      }
+
+      dustParticles.update(dt, player, aiRacers, track);
+      tireTracks.update(dt, player, allRacers);
+      planarWater.update(dt, player.worldPos, engine.scene.fog);
+      visualStack.update(player.worldPos, dt);
+
+      const frameNow = track.getFrameAt(player.u);
+      audio.updateEngine(player.speedKmh, player.isBoosting, frameNow.inWater, frameNow.zone.id);
+
+      // Camera system: Chase / 360° Live Orbit / Hood / Aerial MapCam + Instant Look-Back ('C' or 👁️ BACK button!)
+      const isPortrait = window.innerWidth < window.innerHeight;
+      const camMode = CAMERA_MODES[state.cameraModeIdx].id;
+      const over100 = Math.max(0, (player.speedKmh - 92) / 36);
+      const speedBlurTarget =
+        camMode === 'CHASE' || camMode === 'HOOD'
+          ? Math.min(1.0, over100 * 0.72 + (player.isBoosting ? 0.52 : 0))
+          : 0;
+      engine.setSpeedBlur(speedBlurTarget);
+
+      const lookingBack = input.lookBack;
+
+      if (lookingBack) {
+        // Dedicated Rear-View Look-Back camera: watch rivals & milk cans chasing right behind your tailgate!
+        engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, isPortrait ? 68 : 60, Math.min(1, dt * 10));
+        engine.camera.updateProjectionMatrix();
+        camDesired
+          .copy(player.worldPos)
+          .addScaledVector(player.tangent, 6.2)
+          .add(new THREE.Vector3(0, 3.15, 0));
+        engine.camera.position.copy(camDesired);
+        camTarget.copy(player.worldPos).addScaledVector(player.tangent, -18).add(new THREE.Vector3(0, 1.85, 0));
+        engine.camera.lookAt(camTarget);
+      } else if (camMode === 'ORBIT') {
+        // Live 360° Orbit Camera while driving — drag anywhere to inspect your truck from every side!
+        raceOrbit.yaw += orb.yaw;
+        raceOrbit.pitch = THREE.MathUtils.clamp(raceOrbit.pitch + orb.pitch, 0.08, 1.25);
+        raceOrbit.dist = THREE.MathUtils.clamp(raceOrbit.dist + orb.zoom * 0.4, 4.2, 16.0);
+        const cosP = Math.cos(raceOrbit.pitch);
+        const sinP = Math.sin(raceOrbit.pitch);
+        const truckHeading = Math.atan2(player.tangent.x, player.tangent.z);
+        const worldYaw = truckHeading + raceOrbit.yaw;
+        engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, 58, Math.min(1, dt * 6));
+        engine.camera.updateProjectionMatrix();
+        camDesired.set(
+          player.worldPos.x + Math.sin(worldYaw) * cosP * raceOrbit.dist,
+          player.worldPos.y + 1.45 + sinP * raceOrbit.dist,
+          player.worldPos.z + Math.cos(worldYaw) * cosP * raceOrbit.dist
+        );
+        engine.camera.position.lerp(camDesired, Math.min(1, dt * 10));
+        engine.camera.lookAt(player.worldPos.x, player.worldPos.y + 1.45, player.worldPos.z);
+      } else if (camMode === 'HOOD') {
+        // High-speed Hood / Cab Windshield POV
+        engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, isPortrait ? 72 : 66, Math.min(1, dt * 8));
+        engine.camera.updateProjectionMatrix();
+        camDesired
+          .copy(player.worldPos)
+          .addScaledVector(player.tangent, 0.65)
+          .add(new THREE.Vector3(0, 2.38 + (player.suspensionY || 0) * 0.5, 0));
+        engine.camera.position.copy(camDesired);
+        camTarget.copy(player.worldPos).addScaledVector(player.tangent, 24).add(new THREE.Vector3(0, 1.9, 0));
+        engine.camera.lookAt(camTarget);
+      } else if (camMode === 'AERIAL') {
+        // High 3D Map Chase Camera — see the winding track, traffic, and rivals ahead & behind!
+        engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, 54, Math.min(1, dt * 5));
+        engine.camera.updateProjectionMatrix();
+        camDesired
+          .copy(player.worldPos)
+          .addScaledVector(player.tangent, -34)
+          .add(new THREE.Vector3(0, 46, 0));
+        engine.camera.position.lerp(camDesired, Math.min(1, dt * 5));
+        camTarget.copy(player.worldPos).addScaledVector(player.tangent, 22);
+        engine.camera.lookAt(camTarget);
+      } else {
+        // Default: Dynamic Rally Chase Camera
+        const targetFov =
+          (isPortrait ? 68 : 56) +
+          Math.min(11, player.speed * 0.30) +
+          over100 * 5.5 +
+          (player.isBoosting ? 6.0 : 0);
+        engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, targetFov, Math.min(1, dt * 6));
+        engine.camera.updateProjectionMatrix();
+
+        camYawLag = THREE.MathUtils.lerp(
+          camYawLag,
+          (player.lateralVel || 0) * 0.16 + (player.headingOffset || 0) * 2.2,
+          Math.min(1, dt * 4.2)
+        );
+
+        const inDirtRough = frameNow.zone.id === 'FARMS_DIRT' || Math.abs(player.lateral) > frameNow.roadHalfWidth - 0.6;
+        const shakeMag =
+          (player.speed / 32) * (inDirtRough ? 0.06 : 0.02) +
+          Math.min(0.14, Math.abs(player.suspensionVel || 0) * 0.022) +
+          (player.isBoosting ? 0.03 : 0);
+        const shakeX = Math.sin(now * 0.043) * shakeMag;
+        const shakeY = Math.cos(now * 0.057) * shakeMag * 0.78;
+
+        const backDist = isPortrait ? 9.2 : 7.85;
+        const camH = isPortrait ? 3.55 : 3.05;
+
+        camDesired
+          .copy(player.worldPos)
+          .addScaledVector(player.tangent, -backDist)
+          .addScaledVector(frameNow.right, -camYawLag)
+          .add(new THREE.Vector3(shakeX, camH + shakeY, 0));
+
+        engine.camera.position.lerp(camDesired, Math.min(1, dt * 8.5));
+        camTarget
+          .copy(player.worldPos)
+          .addScaledVector(player.tangent, 12.5)
+          .addScaledVector(frameNow.right, camYawLag * 0.35)
+          .add(new THREE.Vector3(0, 1.88, 0));
+        engine.camera.lookAt(camTarget);
+      }
+
+      engine.updateSunAnchor(player.worldPos);
+      hud.updateRaceHud(player, allRacers, raceElapsed, topSpeedKmh);
+    }
+  }
+
+  engine.render();
+}
+
+window.__doodhRace = {
+  openHome,
+  openGarage,
+  openInspect,
+  openMapView,
+  cycleRaceCamera,
+  startRace: startRaceCountdown,
+  setLookBack: (flag) => {
+    input.touch.lookBack = Boolean(flag);
+  },
+  selectDairy: (id) => {
+    state.playerDairyId = id;
+    const cfg = COMPETITORS.find((c) => c.id === id) || COMPETITORS[0];
+    state.frontMod = cfg.frontMod;
+    spawnGrid();
+    hud.renderGarageOptions(state);
+  },
+  inspectAngle: (a) => applyInspectPreset(a),
+  mapZone: (z) => applyMapZonePreset(z),
+  setPreset: (presetId) => {
+    state.preset = presetId;
+    visualStack.applyPreset(presetId);
+    state.layers = visualStack.layers;
+    hud.renderGarageOptions(state);
+  },
+  setTimeOfDay: (timeId) => {
+    state.timeOfDay = timeId;
+    visualStack.applyTimePreset(timeId);
+    hud.renderGarageOptions(state);
+  },
+  getPerfStats: () => ({
+    screen: state.screen,
+    preset: state.preset,
+    fps: currentFps,
+    drawCalls: engine.getDrawCalls(),
+    postProcessing: engine.postProcessingEnabled,
+    pixelRatio: engine.renderer.getPixelRatio(),
+    sketchfabLoaded: sketchfab.loadedFiles.length,
+    sketchfabFailed: sketchfab.failedFiles.length,
+  }),
+};
+
+init();
+animate();

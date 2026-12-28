@@ -1,0 +1,886 @@
+[
+  {
+    "file": "2022_shotgun_67_mustang_fastback_weaver_customs.glb",
+    "rel": "2022_shotgun_67_mustang_fastback_weaver_customs.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\2022_shotgun_67_mustang_fastback_weaver_customs.glb",
+    "mb": 12.16,
+    "category": "PROP_ROAD_DETAIL",
+    "targetSizeM": 2.2,
+    "meshes": 38,
+    "tris": 230515,
+    "size": [
+      1.902,
+      2.0,
+      2.0
+    ],
+    "min": [
+      -0.951,
+      -1.0,
+      -1.0
+    ],
+    "max": [
+      0.951,
+      1.0,
+      1.0
+    ],
+    "textures": 31,
+    "roughRange": [
+      0.0,
+      0.85
+    ],
+    "metalRange": [
+      0.0,
+      0.94
+    ]
+  },
+  {
+    "file": "african_olive.glb",
+    "rel": "african_olive.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\african_olive.glb",
+    "mb": 106.82,
+    "category": "PROP_ROAD_DETAIL",
+    "targetSizeM": 2.2,
+    "meshes": 19,
+    "tris": 935211,
+    "size": [
+      10.84,
+      11.563,
+      12.105
+    ],
+    "min": [
+      -5.342,
+      -6.054,
+      -10.968
+    ],
+    "max": [
+      5.498,
+      5.509,
+      1.137
+    ],
+    "textures": 11,
+    "roughRange": [
+      0.5,
+      1.0
+    ],
+    "metalRange": [
+      0.0,
+      0.08
+    ]
+  },
+  {
+    "file": "decorative_pakistani_bus_with_passengers.glb",
+    "rel": "decorative_pakistani_bus_with_passengers.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\decorative_pakistani_bus_with_passengers.glb",
+    "mb": 10.47,
+    "category": "TRAFFIC_HEAVY",
+    "targetSizeM": 8.2,
+    "meshes": 1,
+    "tris": 19999,
+    "size": [
+      1.029,
+      1.898,
+      1.476
+    ],
+    "min": [
+      -0.515,
+      -0.95,
+      -0.739
+    ],
+    "max": [
+      0.514,
+      0.949,
+      0.737
+    ],
+    "textures": 3,
+    "roughRange": [
+      0.5,
+      0.5
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "desert_mud_concrete_house_lowpoly.glb",
+    "rel": "desert_mud_concrete_house_lowpoly.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\desert_mud_concrete_house_lowpoly.glb",
+    "mb": 2.64,
+    "category": "PROP_BUILDING_SHOP",
+    "targetSizeM": 6.8,
+    "meshes": 12,
+    "tris": 7508,
+    "size": [
+      42.576,
+      19.725,
+      18.377
+    ],
+    "min": [
+      -31.474,
+      -4.256,
+      -0.0
+    ],
+    "max": [
+      11.102,
+      15.469,
+      18.377
+    ],
+    "textures": 2,
+    "roughRange": [
+      1.0,
+      1.0
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "free_1972_datsun_240k_gt.glb",
+    "rel": "free_1972_datsun_240k_gt.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\free_1972_datsun_240k_gt.glb",
+    "mb": 61.5,
+    "category": "TRAFFIC_CAR",
+    "targetSizeM": 4.2,
+    "meshes": 70,
+    "tris": 1949144,
+    "size": [
+      2.375,
+      4.749,
+      1.274
+    ],
+    "min": [
+      -10.597,
+      -6.155,
+      -10.953
+    ],
+    "max": [
+      -8.222,
+      -1.406,
+      -9.68
+    ],
+    "textures": 7,
+    "roughRange": [
+      0.0,
+      0.87
+    ],
+    "metalRange": [
+      0.0,
+      1.0
+    ]
+  },
+  {
+    "file": "gas_truck_algeria.glb",
+    "rel": "gas_truck_algeria.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\gas_truck_algeria.glb",
+    "mb": 16.28,
+    "category": "TRAFFIC_HEAVY",
+    "targetSizeM": 8.2,
+    "meshes": 376,
+    "tris": 446072,
+    "size": [
+      290.904,
+      280.927,
+      84.176
+    ],
+    "min": [
+      -184.251,
+      -27.645,
+      2.563
+    ],
+    "max": [
+      106.653,
+      253.283,
+      86.739
+    ],
+    "textures": 4,
+    "roughRange": [
+      0.0,
+      0.88
+    ],
+    "metalRange": [
+      0.0,
+      1.0
+    ]
+  },
+  {
+    "file": "gravel_rally_tree_pack_27_trees_3_seasons.glb",
+    "rel": "gravel_rally_tree_pack_27_trees_3_seasons.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\gravel_rally_tree_pack_27_trees_3_seasons.glb",
+    "mb": 38.5,
+    "category": "PROP_NATURE",
+    "targetSizeM": 8.2,
+    "meshes": 153,
+    "tris": 411888,
+    "size": [
+      283.929,
+      33.909,
+      20.473
+    ],
+    "min": [
+      -143.443,
+      -15.353,
+      -1.358
+    ],
+    "max": [
+      140.486,
+      18.556,
+      19.115
+    ],
+    "textures": 25,
+    "roughRange": [
+      0.75,
+      0.95
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "house_low-poly_v1.02.glb",
+    "rel": "house_low-poly_v1.02.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\house_low-poly_v1.02.glb",
+    "mb": 4.69,
+    "category": "PROP_BUILDING_SHOP",
+    "targetSizeM": 6.8,
+    "meshes": 7,
+    "tris": 5801,
+    "size": [
+      11.366,
+      5.033,
+      14.511
+    ],
+    "min": [
+      -5.675,
+      -2.833,
+      -0.005
+    ],
+    "max": [
+      5.691,
+      2.2,
+      14.506
+    ],
+    "textures": 4,
+    "roughRange": [
+      0.09,
+      0.5
+    ],
+    "metalRange": [
+      0.0,
+      0.74
+    ]
+  },
+  {
+    "file": "low_poly_big_old_tree_3d_model_free.glb",
+    "rel": "low_poly_big_old_tree_3d_model_free.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\low_poly_big_old_tree_3d_model_free.glb",
+    "mb": 6.09,
+    "category": "PROP_NATURE",
+    "targetSizeM": 8.2,
+    "meshes": 1502,
+    "tris": 31532,
+    "size": [
+      0.988,
+      0.976,
+      0.55
+    ],
+    "min": [
+      -0.508,
+      -0.473,
+      -0.257
+    ],
+    "max": [
+      0.48,
+      0.503,
+      0.294
+    ],
+    "textures": 4,
+    "roughRange": [
+      0.5,
+      0.8
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "low_poly_vietnamese_urban_house_game_ready (1).glb",
+    "rel": "low_poly_vietnamese_urban_house_game_ready (1).glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\low_poly_vietnamese_urban_house_game_ready (1).glb",
+    "mb": 2.87,
+    "category": "PROP_BUILDING_SHOP",
+    "targetSizeM": 6.8,
+    "meshes": 2,
+    "tris": 4968,
+    "size": [
+      4.56,
+      12.3,
+      10.65
+    ],
+    "min": [
+      -2.25,
+      -1.1,
+      0.0
+    ],
+    "max": [
+      2.31,
+      11.2,
+      10.65
+    ],
+    "textures": 4,
+    "roughRange": [
+      0.05,
+      0.5
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "low_poly_vietnamese_urban_house_game_ready (2).glb",
+    "rel": "low_poly_vietnamese_urban_house_game_ready (2).glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\low_poly_vietnamese_urban_house_game_ready (2).glb",
+    "mb": 3.26,
+    "category": "PROP_BUILDING_SHOP",
+    "targetSizeM": 6.8,
+    "meshes": 2,
+    "tris": 6042,
+    "size": [
+      4.6,
+      13.0,
+      11.45
+    ],
+    "min": [
+      -2.3,
+      -2.6,
+      0.0
+    ],
+    "max": [
+      2.3,
+      10.4,
+      11.45
+    ],
+    "textures": 4,
+    "roughRange": [
+      0.05,
+      0.5
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "low_poly_vietnamese_urban_house_game_ready.glb",
+    "rel": "low_poly_vietnamese_urban_house_game_ready.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\low_poly_vietnamese_urban_house_game_ready.glb",
+    "mb": 2.38,
+    "category": "PROP_BUILDING_SHOP",
+    "targetSizeM": 6.8,
+    "meshes": 2,
+    "tris": 5950,
+    "size": [
+      4.698,
+      11.682,
+      8.9
+    ],
+    "min": [
+      -2.398,
+      -1.282,
+      0.0
+    ],
+    "max": [
+      2.3,
+      10.4,
+      8.9
+    ],
+    "textures": 4,
+    "roughRange": [
+      0.05,
+      0.5
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "overgrown_puddled_cobblestone_-_pbr_seamless.glb",
+    "rel": "overgrown_puddled_cobblestone_-_pbr_seamless.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\overgrown_puddled_cobblestone_-_pbr_seamless.glb",
+    "mb": 71.39,
+    "category": "PROP_NATURE",
+    "targetSizeM": 1.8,
+    "meshes": 6,
+    "tris": 663552,
+    "size": [
+      6.0,
+      6.0,
+      0.0
+    ],
+    "min": [
+      -3.0,
+      -3.0,
+      -0.0
+    ],
+    "max": [
+      3.0,
+      3.0,
+      0.0
+    ],
+    "textures": 3,
+    "roughRange": [
+      0.5,
+      0.5
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "pakistani_truck.glb",
+    "rel": "pakistani_truck.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\pakistani_truck.glb",
+    "mb": 2.02,
+    "category": "TRAFFIC_HEAVY",
+    "targetSizeM": 8.2,
+    "meshes": 25,
+    "tris": 4413,
+    "size": [
+      138.356,
+      609.667,
+      337.394
+    ],
+    "min": [
+      -66.22,
+      -304.833,
+      0.0
+    ],
+    "max": [
+      72.136,
+      304.833,
+      337.395
+    ],
+    "textures": 23,
+    "roughRange": [
+      0.69,
+      0.82
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "pakistani_truck_models.glb",
+    "rel": "pakistani_truck_models.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\pakistani_truck_models.glb",
+    "mb": 27.31,
+    "category": "TRAFFIC_HEAVY",
+    "targetSizeM": 8.2,
+    "meshes": 5,
+    "tris": 499900,
+    "size": [
+      1.0,
+      0.339,
+      0.554
+    ],
+    "min": [
+      -0.5,
+      -0.17,
+      -0.277
+    ],
+    "max": [
+      0.5,
+      0.17,
+      0.277
+    ],
+    "textures": 3,
+    "roughRange": [
+      0.5,
+      0.5
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "realistic_bangladesh_cng_auto_rickshaw_3d_model.glb",
+    "rel": "realistic_bangladesh_cng_auto_rickshaw_3d_model.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\realistic_bangladesh_cng_auto_rickshaw_3d_model.glb",
+    "mb": 13.62,
+    "category": "TRAFFIC_RICKSHAW",
+    "targetSizeM": 2.75,
+    "meshes": 195,
+    "tris": 70745,
+    "size": [
+      1.495,
+      2.712,
+      1.766
+    ],
+    "min": [
+      -0.748,
+      -1.31,
+      -0.001
+    ],
+    "max": [
+      0.748,
+      1.402,
+      1.765
+    ],
+    "textures": 17,
+    "roughRange": [
+      0.02,
+      0.8
+    ],
+    "metalRange": [
+      0.0,
+      1.0
+    ]
+  },
+  {
+    "file": "realistic_traditional_bangladeshi_rickshaw.glb",
+    "rel": "realistic_traditional_bangladeshi_rickshaw.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\realistic_traditional_bangladeshi_rickshaw.glb",
+    "mb": 174.48,
+    "category": "TRAFFIC_RICKSHAW",
+    "targetSizeM": 2.75,
+    "meshes": 165,
+    "tris": 1099767,
+    "size": [
+      1.145,
+      2.493,
+      1.78
+    ],
+    "min": [
+      -0.572,
+      -1.405,
+      -0.0
+    ],
+    "max": [
+      0.572,
+      1.088,
+      1.78
+    ],
+    "textures": 60,
+    "roughRange": [
+      0.03,
+      0.8
+    ],
+    "metalRange": [
+      0.0,
+      1.0
+    ]
+  },
+  {
+    "file": "road__avenue__street.glb",
+    "rel": "road__avenue__street.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\road__avenue__street.glb",
+    "mb": 14.1,
+    "category": "PROP_NATURE",
+    "targetSizeM": 8.2,
+    "meshes": 1,
+    "tris": 620,
+    "size": [
+      1000.0,
+      1500.0,
+      20.0
+    ],
+    "min": [
+      -500.0,
+      -750.0,
+      -5.0
+    ],
+    "max": [
+      500.0,
+      750.0,
+      15.0
+    ],
+    "textures": 3,
+    "roughRange": [
+      0.5,
+      0.5
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "tahiti_dirt_track.glb",
+    "rel": "tahiti_dirt_track.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\tahiti_dirt_track.glb",
+    "mb": 15.67,
+    "category": "TRAFFIC_CAR",
+    "targetSizeM": 4.2,
+    "meshes": 1670,
+    "tris": 165816,
+    "size": [
+      1233.282,
+      844.11,
+      89.39
+    ],
+    "min": [
+      -431.757,
+      -396.586,
+      -5.939
+    ],
+    "max": [
+      801.526,
+      447.524,
+      83.451
+    ],
+    "textures": 99,
+    "roughRange": [
+      0.5,
+      0.5
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "toyota_hilux.glb",
+    "rel": "toyota_hilux.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\toyota_hilux.glb",
+    "mb": 32.33,
+    "category": "PROP_ROAD_DETAIL",
+    "targetSizeM": 2.2,
+    "meshes": 414,
+    "tris": 757967,
+    "size": [
+      133.444,
+      68.602,
+      179.597
+    ],
+    "min": [
+      -34.301,
+      -34.301,
+      -75.167
+    ],
+    "max": [
+      99.143,
+      34.301,
+      104.43
+    ],
+    "textures": 7,
+    "roughRange": [
+      0.0,
+      0.89
+    ],
+    "metalRange": [
+      0.0,
+      1.0
+    ]
+  },
+  {
+    "file": "toyota_hilux_2026.glb",
+    "rel": "toyota_hilux_2026.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\toyota_hilux_2026.glb",
+    "mb": 18.4,
+    "category": "TRAFFIC_CAR",
+    "targetSizeM": 4.2,
+    "meshes": 83,
+    "tris": 499398,
+    "size": [
+      2.093,
+      5.458,
+      1.884
+    ],
+    "min": [
+      -1.046,
+      -2.753,
+      -0.001
+    ],
+    "max": [
+      1.046,
+      2.705,
+      1.883
+    ],
+    "textures": 0,
+    "roughRange": [
+      0.0,
+      1.0
+    ],
+    "metalRange": [
+      0.0,
+      1.0
+    ]
+  },
+  {
+    "file": "traffic_ai_vehicles_lowpoly (1).glb",
+    "rel": "traffic_ai_vehicles_lowpoly (1).glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\traffic_ai_vehicles_lowpoly (1).glb",
+    "mb": 4.02,
+    "category": "TRAFFIC_CAR",
+    "targetSizeM": 4.25,
+    "meshes": 70,
+    "tris": 47249,
+    "size": [
+      24.962,
+      17.434,
+      3.041
+    ],
+    "min": [
+      -12.508,
+      -7.337,
+      -0.552
+    ],
+    "max": [
+      12.454,
+      10.097,
+      2.489
+    ],
+    "textures": 19,
+    "roughRange": [
+      0.79,
+      0.79
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "traffic_ai_vehicles_lowpoly.glb",
+    "rel": "traffic_ai_vehicles_lowpoly.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\traffic_ai_vehicles_lowpoly.glb",
+    "mb": 4.02,
+    "category": "TRAFFIC_CAR",
+    "targetSizeM": 4.25,
+    "meshes": 70,
+    "tris": 47249,
+    "size": [
+      24.962,
+      17.434,
+      3.041
+    ],
+    "min": [
+      -12.508,
+      -7.337,
+      -0.552
+    ],
+    "max": [
+      12.454,
+      10.097,
+      2.489
+    ],
+    "textures": 19,
+    "roughRange": [
+      0.79,
+      0.79
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "gravel_rally_tree_pack.glb",
+    "rel": "gravel-rally-tree-pack-27-trees-3-seasons\\source\\gravel_rally_tree_pack.glb",
+    "path": "E:\\GAME MADE\\3d sketch fab\\gravel-rally-tree-pack-27-trees-3-seasons\\source\\gravel_rally_tree_pack.glb",
+    "mb": 34.09,
+    "category": "PROP_NATURE",
+    "targetSizeM": 8.2,
+    "meshes": 81,
+    "tris": 412254,
+    "size": [
+      283.929,
+      33.909,
+      20.473
+    ],
+    "min": [
+      -143.443,
+      -15.353,
+      -1.358
+    ],
+    "max": [
+      140.486,
+      18.556,
+      19.115
+    ],
+    "textures": 25,
+    "roughRange": [
+      0.75,
+      0.95
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "scene.gltf",
+    "rel": "low_poly_big_old_tree_3d_model_free\\scene.gltf",
+    "path": "E:\\GAME MADE\\3d sketch fab\\low_poly_big_old_tree_3d_model_free\\scene.gltf",
+    "mb": 2.71,
+    "category": "PROP_ROAD_DETAIL",
+    "targetSizeM": 2.2,
+    "meshes": 1502,
+    "tris": 31532,
+    "size": [
+      0.988,
+      0.976,
+      0.55
+    ],
+    "min": [
+      -0.508,
+      -0.473,
+      -0.257
+    ],
+    "max": [
+      0.48,
+      0.503,
+      0.294
+    ],
+    "textures": 4,
+    "roughRange": [
+      0.5,
+      0.8
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  },
+  {
+    "file": "scene.gltf",
+    "rel": "pakistani_cartoon_character\\scene.gltf",
+    "path": "E:\\GAME MADE\\3d sketch fab\\pakistani_cartoon_character\\scene.gltf",
+    "mb": 0.0,
+    "category": "PROP_NATURE",
+    "targetSizeM": 7.5,
+    "meshes": 1,
+    "tris": 40000,
+    "size": [
+      0.673,
+      0.372,
+      1.9
+    ],
+    "min": [
+      -0.336,
+      -0.186,
+      -0.95
+    ],
+    "max": [
+      0.336,
+      0.187,
+      0.95
+    ],
+    "textures": 3,
+    "roughRange": [
+      0.5,
+      0.5
+    ],
+    "metalRange": [
+      0.0,
+      0.0
+    ]
+  }
+]
