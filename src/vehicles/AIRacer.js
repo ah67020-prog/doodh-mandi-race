@@ -176,7 +176,7 @@ export class AIRacer {
 
     const { fl, fr, rl, rr } = this.truck.wheels;
     const pivots = this.truck.steerPivots || {};
-    const spinSign = -1;
+    const spinSign = this.truck.isFlippedZ ? 1 : -1;
     for (const [w, holder, ph] of [
       [fl, pivots.fl || fl, 0],
       [fr, pivots.fr || fr, 1.5],

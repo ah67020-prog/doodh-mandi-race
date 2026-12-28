@@ -13,6 +13,7 @@ export const COMPETITORS = [
     isPlayerDefault: true,
     isFinalizedBespoke: true,
     customGlb: '/assets/models/gujjar_mazda_opt.glb',
+    lodGlb: '/assets/models/lod/gujjar_milk_truck_lod.glb',
     bakedPhysicsGlb: '/assets/models/baked/gujjar_milk_truck_THREEJS_BAKED.glb',
     livery: {
       cabColor: null,
@@ -41,6 +42,7 @@ export const COMPETITORS = [
     isPlayerDefault: false,
     isFinalizedBespoke: true,
     customGlb: '/assets/models/competitors/haji_ishrat_meo_mazda.glb',
+    lodGlb: '/assets/models/lod/haji_ishrat_meo_lod.glb',
     livery: {
       cabColor: null,
       trimColor: null,
@@ -68,6 +70,7 @@ export const COMPETITORS = [
     isPlayerDefault: false,
     isFinalizedBespoke: true,
     customGlb: '/assets/models/competitors/js_dairy_farm_mazda.glb',
+    lodGlb: '/assets/models/lod/js_dairy_farm_lod.glb',
     livery: {
       cabColor: null,
       trimColor: null,
@@ -96,6 +99,7 @@ export const COMPETITORS = [
     isFinalizedBespoke: true,
     hasTwinStacks: true,
     customGlb: '/assets/models/competitors/gujjar_dairy_mazda.glb',
+    lodGlb: '/assets/models/lod/gujjar_dairy_lod.glb',
     livery: {
       cabColor: null,
       trimColor: null,
@@ -123,6 +127,7 @@ export const COMPETITORS = [
     isPlayerDefault: false,
     isFinalizedBespoke: true,
     customGlb: '/assets/models/competitors/gm_dairy_mazda.glb',
+    lodGlb: '/assets/models/lod/gm_dairy_lod.glb',
     livery: {
       cabColor: null,
       trimColor: null,

@@ -216,7 +216,8 @@ export class VisualStack {
           polygonOffsetFactor: -3,
         });
         const wp = new THREE.Mesh(wGeo, wMat);
-        wp.position.set(wNode ? wNode.position.x : fx, 0.062, wNode ? wNode.position.z : fz);
+        const sgn = r.truck.isFlippedZ ? -1 : 1;
+        wp.position.set(wNode ? wNode.position.x * sgn : fx, 0.062, wNode ? wNode.position.z * sgn : fz);
         r.truck.root.add(wp);
         this.contactShadows.push(wp);
         wheelMats.push(wMat);

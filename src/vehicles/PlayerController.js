@@ -297,7 +297,7 @@ export class PlayerController {
       [rl, rl, 3.1],
       [rr, rr, 4.8],
     ];
-    const spinSign = -1;
+    const spinSign = this.truck.isFlippedZ ? 1 : -1;
     for (const [w, holder, phase] of wheelList) {
       if (!w) continue;
       const radius = w.userData.radius || 0.42;

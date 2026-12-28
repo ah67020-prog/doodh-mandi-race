@@ -139,10 +139,11 @@ input.bindTouchButton(document.getElementById('t-back'), 'lookBack');
 input.bindTouchButton(document.getElementById('slot-lookback'), 'lookBack');
 
 const hud = new HUD({
-  onSelectDairy: (id) => {
+  onSelectDairy: async (id) => {
     state.playerDairyId = id;
     const cfg = COMPETITORS.find((c) => c.id === id) || COMPETITORS[0];
     state.frontMod = cfg.frontMod;
+    if (cfg.customGlb) await factory.ensureLoaded(cfg.customGlb);
     spawnGrid();
     hud.renderGarageOptions(state);
   },
@@ -412,6 +413,7 @@ function spawnGrid() {
   const playerTruck = factory.createTruck(playerCfg, {
     showNameplate: false,
     frontModOverride: state.frontMod,
+    useLod: false, // Player always gets full AAA Hero GLB!
   });
   engine.scene.add(playerTruck.root);
   player = new PlayerController(playerTruck, track, input);
@@ -427,7 +429,7 @@ function spawnGrid() {
   const rivals = COMPETITORS.filter((c) => c.id !== playerCfg.id);
   rivals.forEach((cfg, idx) => {
     const slot = gridSlots[idx % gridSlots.length];
-    const aiTruck = factory.createTruck(cfg, { showNameplate: true });
+    const aiTruck = factory.createTruck(cfg, { showNameplate: true, useLod: true }); // Rivals use fast AAA LOD!
     engine.scene.add(aiTruck.root);
     aiRacers.push(new AIRacer(aiTruck, track, slot.u, slot.lane));
   });

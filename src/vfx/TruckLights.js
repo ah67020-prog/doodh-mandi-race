@@ -313,7 +313,12 @@ export class TruckLights {
 
       for (const [anc, fx, fy, fz] of hlAnchors) {
         const beam = new THREE.Mesh(beamGeo, beamMat);
-        beam.rotation.x = -0.065; // Slight downward road angle along native -Z forward
+        if (anc && r.truck.isFlippedZ) {
+          beam.rotation.y = Math.PI;
+          beam.rotation.x = 0.065;
+        } else {
+          beam.rotation.x = -0.065; // Slight downward road angle along native -Z forward
+        }
         beam.renderOrder = 3;
 
         const flare = new THREE.Sprite(flareMat);
@@ -389,8 +394,8 @@ export class TruckLights {
         halo.scale.set(0.46, 0.46, 1);
         halo.renderOrder = 4;
         if (anc) {
-          // Bespoke GLBs already have real modeled taillights — attach soft rear brake halo at +Z!
-          halo.position.set(0, 0, 0.08);
+          // Bespoke GLBs already have real modeled taillights — attach soft rear brake halo!
+          halo.position.set(0, 0, r.truck.isFlippedZ ? -0.08 : 0.08);
           anc.add(halo);
         } else {
           const lamp = new THREE.Mesh(tailBoxGeo, brakeMat);

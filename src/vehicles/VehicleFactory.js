@@ -15,10 +15,10 @@ const EMISSIVE_MAT_NAMES = new Set([
 ]);
 
 /**
- * Loads all 5 full-detail master Blender Pakistani Mazda T3500 .glb models (plus Arif Langriyal)
- * preserving 100% of their real Blender glTF 2.0 PBR materials, un-decimated round tires/rims/hubs,
- * transparent hollow RHD cabin glass, hub-centered wheel steering/spinning anchors,
- * exact exhaust/headlight/taillight/turret/tailgate anchors, and dynamic emissive lighting.
+ * Loads all 5 AAA Blender Pakistani Mazda T3500 Hero .glb + Companion Distant Rival LOD .glb models
+ * (plus Arif Langriyal), preserving 100% of baked Cycles WebP AO maps, UV-mapped 7.50-16 commercial
+ * tire sidewall/tread normal & roughness maps, brushed aluminum milk cans, KHR_materials_clearcoat
+ * paint, transparent RHD cabins, hub-centered wheel anchors, and auto-detected forward orientation.
  */
 export class VehicleFactory {
   constructor(engine) {
@@ -35,21 +35,38 @@ export class VehicleFactory {
       'front_classic_mazda.glb',
       'front_heavy_chains.glb',
     ];
-    const customGlbs = [...new Set(competitors.map((c) => c.customGlb).filter(Boolean))];
+
+    // Preload default player Hero GLB + lightweight LOD GLBs for rivals (or customGlb if no LOD)
+    // so initial load is super fast on mobile (~8 MB instead of 18 MB)!
+    const urlsToLoad = new Set();
+    for (const c of competitors) {
+      if (c.isPlayerDefault && c.customGlb) urlsToLoad.add(c.customGlb);
+      if (c.lodGlb) urlsToLoad.add(c.lodGlb);
+      else if (c.customGlb) urlsToLoad.add(c.customGlb);
+    }
+    const urlList = [...urlsToLoad];
 
     const [baseGltf, ...rest] = await Promise.all([
       this.engine.loadGLB('/assets/models/gujjar_mazda_opt.glb'),
       ...modFiles.map((f) => this.engine.loadGLB(`/assets/models/mods/${f}`)),
-      ...customGlbs.map((url) => this.engine.loadGLB(url)),
+      ...urlList.map((url) => this.engine.loadGLB(url)),
     ]);
 
     this.baseTruckTemplate = baseGltf.scene;
+    this.customTemplates.set('/assets/models/gujjar_mazda_opt.glb', baseGltf.scene);
     modFiles.forEach((f, idx) => {
       this.modTemplates.set(f, rest[idx].scene);
     });
-    customGlbs.forEach((url, idx) => {
+    urlList.forEach((url, idx) => {
       this.customTemplates.set(url, rest[modFiles.length + idx].scene);
     });
+  }
+
+  /** Lazy-loads any AAA Hero GLB on demand when player switches dairy in Home/Garage! */
+  async ensureLoaded(url) {
+    if (!url || this.customTemplates.has(url)) return;
+    const gltf = await this.engine.loadGLB(url);
+    this.customTemplates.set(url, gltf.scene);
   }
 
   makeNameplateSprite(label, badgeColor) {
@@ -83,7 +100,7 @@ export class VehicleFactory {
   }
 
   createTruck(config, options = {}) {
-    const { showNameplate = false, frontModOverride = undefined } = options;
+    const { showNameplate = false, frontModOverride = undefined, useLod = false } = options;
     const root = new THREE.Group();
     root.name = `Truck_${config.id}`;
 
@@ -91,7 +108,12 @@ export class VehicleFactory {
     const bodyPivot = new THREE.Group();
     root.add(bodyPivot);
 
-    const template = (config.customGlb && this.customTemplates.get(config.customGlb)) || this.baseTruckTemplate;
+    const preferredUrl = useLod && config.lodGlb ? config.lodGlb : config.customGlb;
+    const template =
+      (preferredUrl && this.customTemplates.get(preferredUrl)) ||
+      (config.lodGlb && this.customTemplates.get(config.lodGlb)) ||
+      (config.customGlb && this.customTemplates.get(config.customGlb)) ||
+      this.baseTruckTemplate;
     const model = template.clone(true);
     bodyPivot.add(model);
 
@@ -107,8 +129,7 @@ export class VehicleFactory {
     let frontModAnchor = null;
     let activeModMesh = null;
 
-    // Traverse loaded .glb: NEVER overwrite mesh.material or material.color!
-    // Preserve 100% of embedded Blender glTF 2.0 PBR materials & real un-decimated wheel geometry.
+    // Traverse loaded .glb: NEVER overwrite mesh.material, material.color, baked aoMap, normalMap, or roughnessMap!
     model.traverse((obj) => {
       if (obj.isMesh) {
         obj.castShadow = true;
@@ -126,20 +147,29 @@ export class VehicleFactory {
             (ml.includes('glass') || ml.includes('clearlens') || ml.includes('windshield')) &&
             !ml.includes('frit');
 
+          // Activate full Cycles baked AO strength when glTF carries UVMap_AO occlusion texture!
+          if (m.aoMap) {
+            m.aoMapIntensity = 1.05;
+          }
+
           if ('envMapIntensity' in m) {
             if (isTireOrRubber) {
-              m.envMapIntensity = 0.28;
-              m.roughness = Math.max(m.roughness || 0.86, 0.85);
+              m.envMapIntensity = 0.30;
+              if (!m.roughnessMap) m.roughness = Math.max(m.roughness || 0.86, 0.85);
               m.metalness = 0.0;
             } else if (isMilkCan) {
-              // Smooth brushed aluminum milk cans — zero specular sparkle/bloom dots!
-              m.roughness = Math.max(m.roughness || 0.38, 0.38);
-              m.metalness = Math.min(m.metalness ?? 0.68, 0.68);
-              m.envMapIntensity = 0.62;
+              if (!m.roughnessMap) {
+                m.roughness = Math.max(m.roughness || 0.36, 0.36);
+                m.metalness = Math.min(m.metalness ?? 0.70, 0.70);
+              }
+              m.envMapIntensity = 0.68;
+            } else if ((m.clearcoat || 0) > 0.1) {
+              // AAA KHR_materials_clearcoat metallic cab paint -> rich golden-hour glints!
+              m.envMapIntensity = 1.05;
             } else if ((m.metalness || 0) > 0.55) {
-              m.envMapIntensity = 0.95;
+              m.envMapIntensity = 0.96;
             } else {
-              m.envMapIntensity = 0.72;
+              m.envMapIntensity = 0.74;
             }
           }
 
@@ -154,7 +184,16 @@ export class VehicleFactory {
           if (!seenMats.has(m)) {
             seenMats.add(m);
             const hasEmissive = m.emissive && (m.emissive.r > 0.05 || m.emissive.g > 0.05 || m.emissive.b > 0.05);
-            if (EMISSIVE_MAT_NAMES.has(mName) || (hasEmissive && (ml.includes('light') || ml.includes('lamp') || ml.includes('led') || ml.includes('jewel') || ml.includes('strobe') || ml.includes('bulb')))) {
+            if (
+              EMISSIVE_MAT_NAMES.has(mName) ||
+              (hasEmissive &&
+                (ml.includes('light') ||
+                  ml.includes('lamp') ||
+                  ml.includes('led') ||
+                  ml.includes('jewel') ||
+                  ml.includes('strobe') ||
+                  ml.includes('bulb')))
+            ) {
               emissiveMats.push(m);
               if (ml.includes('taillight') || ml.includes('brake') || (ml.includes('red') && ml.includes('light'))) {
                 taillightMats.push(m);
@@ -175,7 +214,7 @@ export class VehicleFactory {
         else if (n === 'Anchor_Wheel_RR') wheelAnchors.rr = obj;
       }
 
-      // Legacy wheel/can bindings (for Arif Langriyal custom GLB if present)
+      // Legacy wheel/can bindings
       if (n === 'Wheel_FL') wheels.fl = obj;
       else if (n === 'Wheel_FR') wheels.fr = obj;
       else if (n === 'Wheel_RL') wheels.rl = obj;
@@ -189,7 +228,22 @@ export class VehicleFactory {
       }
     });
 
-    // Wire hub-centered embedded Blender Wheel Anchors (real un-decimated round tires, rims, hubs & dual-rears!)
+    // Auto-detect GLB nose direction (+Z vs -Z):
+    // If front wheels / headlights have larger Z than rear wheels, rotate model 180 deg around Y so nose points -Z forward!
+    let isFlippedZ = false;
+    if (wheelAnchors.fl && wheelAnchors.rl) {
+      if (wheelAnchors.fl.position.z > wheelAnchors.rl.position.z) {
+        isFlippedZ = true;
+        model.rotation.y = Math.PI;
+      }
+    } else if (anchors.Anchor_Headlight_L && anchors.Anchor_Taillight_L) {
+      if (anchors.Anchor_Headlight_L.position.z > anchors.Anchor_Taillight_L.position.z) {
+        isFlippedZ = true;
+        model.rotation.y = Math.PI;
+      }
+    }
+
+    // Wire hub-centered embedded Blender Wheel Anchors (real UV-mapped AAA 7.50-16 tires, rims, hubs & dual-rears!)
     if (config.isFinalizedBespoke) {
       const bindBlenderHubWheel = (slot, anchor, isFront) => {
         if (!anchor) return;
@@ -217,7 +271,6 @@ export class VehicleFactory {
       bindBlenderHubWheel('rl', wheelAnchors.rl, false);
       bindBlenderHubWheel('rr', wheelAnchors.rr, false);
     } else if (wheels.fl && wheels.fr) {
-      // Legacy non-bespoke truck fallback (Arif Langriyal)
       const legacyPivots = upgradeTruckWheels(wheels, config, this.engine.renderer);
       steerPivots.fl = legacyPivots.fl;
       steerPivots.fr = legacyPivots.fr;
@@ -268,6 +321,7 @@ export class VehicleFactory {
       anchors,
       emissiveMats,
       taillightMats,
+      isFlippedZ,
       hasTwinStacks: Boolean(config.hasTwinStacks || (anchors.Anchor_Exhaust_L && anchors.Anchor_Exhaust_R)),
       nameplate,
       config,
