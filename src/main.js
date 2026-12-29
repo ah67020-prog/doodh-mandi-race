@@ -627,6 +627,7 @@ function startRaceCountdown() {
   hud.setScreen('COUNTDOWN');
   hud.finishBanner.style.display = 'none';
   resetRaceEntities();
+  envProps.resetCattleCrossings();
   pickups.setMode(state.mode, state.healthDamageEnabled);
   weapons.setMode(state.mode);
 
@@ -656,7 +657,12 @@ function triggerHorn() {
   if (!player || state.screen !== 'RACING') return;
   const ahead = weapons.findTargetAhead(player, allRacers, 65);
   const swerved = traffic.triggerHornSwerve(player.u, ahead ? ahead.lateral : 0);
-  if (swerved > 0) hud.showToast(`PRESSURE HORN! ${swerved} Bikes/Rickshaws Swerved!`, 'bonus');
+  const clearedCattle = envProps.scatterCrossingCattle(player.u);
+  if (clearedCattle > 0) {
+    hud.showToast(`🐃 PRESSURE HORN CLEARED CATTLE CROSSING!`, 'bonus');
+  } else if (swerved > 0) {
+    hud.showToast(`PRESSURE HORN! ${swerved} Bikes/Rickshaws Swerved!`, 'bonus');
+  }
 }
 
 input.on('reset', () => {
@@ -1080,6 +1086,16 @@ function animate() {
 
         updateAICombat();
         weapons.update(dt, player, aiRacers, allRacers, (m, k) => hud.showToast(m, k));
+        envProps.updateCattleCrossings(
+          dt,
+          player,
+          aiRacers,
+          weapons,
+          audio,
+          damageVfx,
+          applyPlayerRealDamage,
+          (m, k) => hud.showToast(m, k)
+        );
         checkPotholeHits(dt);
         resolveTruckCollisions();
       }

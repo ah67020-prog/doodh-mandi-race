@@ -32,10 +32,120 @@ export class EnvironmentProps {
     this.track = track;
     this.group = new THREE.Group();
     this.group.name = 'KarachiEnvironmentProps';
+    this._cheeringFarmers = [];
+    this._cattleCrossings = [];
+    this._animTime = 0;
   }
 
   update(dt) {
     WIND_UNIFORM.value += dt;
+    this._animTime += dt;
+
+    // Lively subtle cheering bob for farmers at Bhains Colony Start & Doodh Mandi Finish!
+    for (let i = 0; i < this._cheeringFarmers.length; i++) {
+      const f = this._cheeringFarmers[i];
+      const wave = Math.sin(this._animTime * f.freq + f.phase);
+      f.mesh.position.y = f.baseY + Math.max(0, wave) * f.amp;
+      f.mesh.rotation.z = Math.sin(this._animTime * (f.freq * 0.5) + f.phase) * 0.045;
+    }
+  }
+
+  resetCattleCrossings() {
+    for (const c of this._cattleCrossings) {
+      c.lateral = c.startLat;
+      c.triggered = false;
+      c.scared = false;
+      c.hitCooldown = 0;
+      const f = this.track.getFrameAt(c.u);
+      const p = f.pos.clone().addScaledVector(f.right, c.lateral);
+      const gy = this.track.getTerrainY(c.u, c.lateral);
+      c.mesh.position.set(p.x, gy - 0.01, p.z);
+      c.mesh.rotation.z = 0;
+    }
+  }
+
+  /** Honking Karachi pressure horn scares crossing buffaloes/cows quickly off the road! */
+  scatterCrossingCattle(playerU) {
+    const totalL = this.track.totalLength;
+    let cleared = 0;
+    for (const c of this._cattleCrossings) {
+      const distAhead = (c.u - playerU) * totalL;
+      if (distAhead > -12 && distAhead < 68 && Math.abs(c.lateral) < this.track.roadHalfWidth + 4.5) {
+        c.triggered = true;
+        c.scared = true;
+        cleared++;
+      }
+    }
+    return cleared;
+  }
+
+  /**
+   * Updates Zone 1 occasional Buffalo & Sahiwal Cow road-crossing hazards.
+   * Animals walk flush on the dirt track with natural gait bob & collide cleanly with racing Mazdas.
+   */
+  updateCattleCrossings(dt, player, aiRacers, weapons, audio, damageVfx, onPlayerHit, onEvent) {
+    if (this._cattleCrossings.length === 0) return;
+    const totalL = this.track.totalLength;
+    const limitLat = this.track.roadHalfWidth + 8.5;
+
+    for (const c of this._cattleCrossings) {
+      if (c.hitCooldown > 0) c.hitCooldown = Math.max(0, c.hitCooldown - dt);
+
+      // Start crossing when player or leading Mazda approaches within 115m!
+      if (!c.triggered) {
+        const distPlayer = (c.u - player.u) * totalL;
+        if (distPlayer > 0 && distPlayer < 115) {
+          c.triggered = true;
+          if (distPlayer < 95 && !c.warned) {
+            c.warned = true;
+            onEvent(`🐃 ${c.label} CROSSING AHEAD! Honk [H] to Clear!`, 'warn');
+          }
+        }
+      }
+
+      if (c.triggered && Math.abs(c.lateral) < limitLat) {
+        const spd = c.scared ? c.walkSpeed * 2.75 : c.walkSpeed;
+        c.lateral += c.dir * spd * dt;
+        c.walkPhase += dt * (c.scared ? 12.5 : 5.4);
+
+        const f = this.track.getFrameAt(c.u);
+        const p = f.pos.clone().addScaledVector(f.right, c.lateral);
+        const gy = this.track.getTerrainY(c.u, c.lateral);
+        const stepBob = Math.abs(Math.sin(c.walkPhase)) * (c.scared ? 0.14 : 0.06);
+        c.mesh.position.set(p.x, gy - 0.01 + stepBob, p.z);
+        c.mesh.rotation.z = Math.sin(c.walkPhase) * (c.scared ? 0.065 : 0.028);
+      }
+
+      // Only check collisions while animal is on or near the road surface
+      if (Math.abs(c.lateral) > this.track.roadHalfWidth + 1.4 || c.hitCooldown > 0) continue;
+
+      // Player Mazda collision
+      if (Math.abs(player.u - c.u) * totalL < 3.4 && Math.abs(player.lateral - c.lateral) < 1.95) {
+        c.hitCooldown = 1.6;
+        c.scared = true;
+        const kickSign = player.lateral >= c.lateral ? 1 : -1;
+        player.applyImpulse(kickSign * 6.5, 0.56, 3.6);
+        const hitPos = player.worldPos.clone().addScaledVector(player.tangent, 2.0).add(new THREE.Vector3(0, 1.0, 0));
+        damageVfx?.spawnSparks(hitPos, 16, 1.0);
+        weapons?.spillFallingCans(player, 2, 1.15, false);
+        audio?.playImpactCrunch(false);
+        const dmg = Math.min(22, Math.round(8 + Math.abs(player.speed) * 0.42));
+        onPlayerHit?.(dmg, kickSign, false, `CLIPPED ${c.label}`);
+        continue;
+      }
+
+      // AI Mazda avoidance / collision
+      for (const ai of aiRacers) {
+        if (Math.abs(ai.u - c.u) * totalL < 3.2 && Math.abs(ai.lateral - c.lateral) < 1.85) {
+          c.hitCooldown = 1.2;
+          c.scared = true;
+          const kickSign = ai.lateral >= c.lateral ? 1 : -1;
+          ai.applyImpulse(kickSign * 5.2, 0.65, 2.4);
+          weapons?.spillFallingCans(ai, 1, 0.9, false);
+          break;
+        }
+      }
+    }
   }
 
   async populate(sketchfab = null) {
@@ -541,54 +651,150 @@ export class EnvironmentProps {
   }
 
   buildRoadsideBuffaloHerds(realBuffalo = null, realCow = null, realFarmer = null) {
-    // Use real textured standing buffaloes, cows & Pakistani dairy farmers behind Zone 1 Cattle Colony fences!
+    const enableShadowsOnly = (root) => {
+      // Strictly preserve embedded glTF materials & textures — NEVER override mesh.material!
+      root.traverse((c) => {
+        if (c.isMesh) {
+          c.castShadow = true;
+          c.receiveShadow = true;
+        }
+      });
+    };
+
+    // 1. Rich Zone 1 (Cattle Colony) Grazing Herds of Real Water Buffaloes & Sahiwal Cows + Tending Farmers
     if (realBuffalo || realCow) {
-      for (let u = 0.042; u < 0.355; u += 0.055) {
-        const side = Math.round(u * 100) % 2 === 0 ? -1 : 1;
-        for (let k = 0; k < 2; k++) {
-          const isCow = k === 1 && realCow;
+      let herdIdx = 0;
+      for (let u = 0.028; u < 0.362; u += 0.038) {
+        const side = herdIdx % 2 === 0 ? -1 : 1;
+        herdIdx++;
+        const count = 3;
+        for (let k = 0; k < count; k++) {
+          const isCow = (k + herdIdx) % 2 === 1 && realCow;
           const tpl = isCow ? realCow : (realBuffalo || realCow);
-          const uSpot = u + k * 0.005;
+          const uSpot = u + (k - 1) * 0.0042;
           const f = this.track.getFrameAt(uSpot);
-          const lat = side * (this.track.roadHalfWidth + 6.4 + k * 2.4);
+          const lat = side * (this.track.roadHalfWidth + 6.0 + k * 2.15 + ((herdIdx + k) % 2) * 1.1);
           const pos = f.pos.clone().addScaledVector(f.right, lat);
           const gy = this.track.getTerrainY(uSpot, lat);
-          const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (k === 0 ? -0.9 : 1.0);
+          // Natural varied grazing angles (mostly facing toward or angled along the road/troughs)
+          const yaw =
+            Math.atan2(f.tangent.x, f.tangent.z) +
+            (side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5) +
+            ((k - 1) * 0.65);
+
           const animal = tpl.clone(true);
-          animal.position.set(pos.x, gy - 0.02, pos.z);
+          animal.position.set(pos.x, gy - 0.015, pos.z);
           animal.rotation.y = yaw;
-          animal.traverse((c) => {
-            if (c.isMesh) {
-              c.castShadow = true;
-              c.receiveShadow = true;
-            }
-          });
+          const sc = 0.94 + ((herdIdx * 7 + k * 3) % 5) * 0.04;
+          animal.scale.setScalar(sc);
+          enableShadowsOnly(animal);
           this.group.add(animal);
-          this.addRectAO(pos.x, gy, pos.z, yaw, 2.2, 3.0);
+          this.addRectAO(pos.x, gy, pos.z, yaw, 2.2 * sc, 2.9 * sc);
         }
 
-        // Standing Pakistani dairy farmer tending the cattle along Zone 1!
+        // Standing Pakistani dairy farmer tending each cattle cluster along Zone 1!
         if (realFarmer) {
-          const f = this.track.getFrameAt(u + 0.009);
-          const lat = side * (this.track.roadHalfWidth + 5.3);
+          const uFarmer = u + 0.008;
+          const f = this.track.getFrameAt(uFarmer);
+          const lat = side * (this.track.roadHalfWidth + 5.1);
           const pos = f.pos.clone().addScaledVector(f.right, lat);
-          const gy = this.track.getTerrainY(u + 0.009, lat);
-          const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+          const gy = this.track.getTerrainY(uFarmer, lat);
+          // Farmer faces -Z natively -> rotate inward to face the racing Mazdas!
+          const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
           const farmer = realFarmer.clone(true);
-          farmer.position.set(pos.x, gy - 0.02, pos.z);
+          farmer.position.set(pos.x, gy - 0.01, pos.z);
           farmer.rotation.y = yaw;
-          farmer.traverse((c) => {
-            if (c.isMesh) {
-              c.castShadow = true;
-              c.receiveShadow = true;
-            }
-          });
+          enableShadowsOnly(farmer);
           this.group.add(farmer);
-          this.addRectAO(pos.x, gy, pos.z, yaw, 1.0, 1.0);
+          this.addRectAO(pos.x, gy, pos.z, yaw, 0.95, 0.95);
         }
       }
-      return;
+
+      // 2. Occasional Real Water Buffalo & Sahiwal Cow Crossing Hazards in Zone 1 (Cattle Colony)!
+      const crossingDefs = [
+        { u: 0.098, dir: 1, useCow: false, walkSpeed: 2.15, label: 'WATER BUFFALO' },
+        { u: 0.172, dir: -1, useCow: true, walkSpeed: 2.35, label: 'SAHIWAL COW' },
+        { u: 0.248, dir: 1, useCow: false, walkSpeed: 2.05, label: 'WATER BUFFALO' },
+        { u: 0.318, dir: -1, useCow: true, walkSpeed: 2.25, label: 'SAHIWAL COW' },
+      ];
+      for (const cd of crossingDefs) {
+        const tpl = cd.useCow ? (realCow || realBuffalo) : (realBuffalo || realCow);
+        if (!tpl) continue;
+        const f = this.track.getFrameAt(cd.u);
+        const startLat = -cd.dir * (this.track.roadHalfWidth + 4.8);
+        const p = f.pos.clone().addScaledVector(f.right, startLat);
+        const gy = this.track.getTerrainY(cd.u, startLat);
+        // Models face -Z natively -> align nose along +cd.dir * f.right!
+        const walkDirX = f.right.x * cd.dir;
+        const walkDirZ = f.right.z * cd.dir;
+        const yaw = Math.atan2(walkDirX, walkDirZ) + Math.PI;
+
+        const animal = tpl.clone(true);
+        animal.position.set(p.x, gy - 0.01, p.z);
+        animal.rotation.y = yaw;
+        enableShadowsOnly(animal);
+        this.group.add(animal);
+
+        this._cattleCrossings.push({
+          mesh: animal,
+          u: cd.u,
+          startLat,
+          lateral: startLat,
+          dir: cd.dir,
+          walkSpeed: cd.walkSpeed,
+          walkPhase: cd.u * 40,
+          triggered: false,
+          warned: false,
+          scared: false,
+          hitCooldown: 0,
+          label: cd.label,
+        });
+      }
     }
+
+    // 3. Cheering Pakistani Dairy Farmers at Bhains Colony Start & Doodh Mandi Finish!
+    if (realFarmer) {
+      const cheerSpots = [
+        // Bhains Colony Start Grid cheering crowd
+        { u: 0.008, side: -1, extraLat: 3.4 },
+        { u: 0.013, side: 1, extraLat: 3.5 },
+        { u: 0.018, side: -1, extraLat: 3.6 },
+        { u: 0.022, side: 1, extraLat: 3.4 },
+        { u: 0.028, side: -1, extraLat: 3.8 },
+        { u: 0.032, side: 1, extraLat: 3.7 },
+        // Doodh Mandi Finish Line cheering crowd
+        { u: 0.962, side: -1, extraLat: 3.6 },
+        { u: 0.968, side: 1, extraLat: 3.6 },
+        { u: 0.974, side: -1, extraLat: 3.4 },
+        { u: 0.979, side: 1, extraLat: 3.4 },
+        { u: 0.985, side: -1, extraLat: 3.5 },
+        { u: 0.990, side: 1, extraLat: 3.5 },
+      ];
+
+      cheerSpots.forEach((cs, idx) => {
+        const f = this.track.getFrameAt(cs.u);
+        const lat = cs.side * (this.track.roadHalfWidth + cs.extraLat);
+        const pos = f.pos.clone().addScaledVector(f.right, lat);
+        const gy = this.track.getTerrainY(cs.u, lat);
+        // Face inward toward the track road!
+        const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (cs.side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
+        const farmer = realFarmer.clone(true);
+        farmer.position.set(pos.x, gy - 0.01, pos.z);
+        farmer.rotation.y = yaw;
+        enableShadowsOnly(farmer);
+        this.group.add(farmer);
+        this.addRectAO(pos.x, gy, pos.z, yaw, 0.95, 0.95);
+        this._cheeringFarmers.push({
+          mesh: farmer,
+          baseY: gy - 0.01,
+          freq: 5.2 + (idx % 4) * 0.85,
+          phase: idx * 1.37,
+          amp: 0.14 + (idx % 3) * 0.04,
+        });
+      });
+    }
+
+    if (realBuffalo || realCow) return;
 
     // Fallback instanced buffalo herd
     const bodyGeo = new THREE.BoxGeometry(0.92, 0.95, 2.05);

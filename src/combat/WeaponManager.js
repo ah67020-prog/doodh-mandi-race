@@ -31,9 +31,10 @@ export class WeaponManager {
   }
 
   async init() {
-    const [canGltf, buffGltf] = await Promise.all([
+    const [canGltf, buffGltf, cowGltf] = await Promise.all([
       this.engine.loadGLB('/assets/models/milk_can_projectile.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/props/real_buffalo.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/environment/buffalo_standing.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/environment/cow_standing.glb').catch(() => null),
     ]);
     if (canGltf) {
       this.canTemplate = canGltf.scene;
@@ -45,6 +46,9 @@ export class WeaponManager {
     }
     if (buffGltf) {
       this.buffaloTemplate = buffGltf.scene;
+    }
+    if (cowGltf) {
+      this.cowTemplate = cowGltf.scene;
     }
 
     // Pre-allocate 38 real GLB milk cans for spills, throws, and Can Avalanches!
@@ -391,24 +395,34 @@ export class WeaponManager {
     }
 
     if (specialId === 'BHAINS_STAMPEDE') {
-      // Spawn 3 buffaloes lumbering across the road 70m ahead of the P1 leader!
+      // Spawn 3 real buffaloes & Sahiwal cows lumbering across the road 68m ahead of the P1 leader!
       const sorted = [...allRacers].sort((a, b) => b.u - a.u);
       const leader = sorted[0];
       const spawnU = Math.min(0.95, leader.u + 68 / this.track.totalLength);
       const sf = this.track.getFrameAt(spawnU);
       for (let k = 0; k < 3; k++) {
-        const mesh = this.buffaloTemplate
-          ? this.buffaloTemplate.clone(true)
+        const tpl = k === 1 && this.cowTemplate ? this.cowTemplate : this.buffaloTemplate;
+        const isRealModel = Boolean(tpl);
+        const mesh = isRealModel
+          ? tpl.clone(true)
           : new THREE.Mesh(this.geoBuffalo, this.matBuffalo);
         const startLat = -6.5 - k * 2.4;
         const p = sf.pos.clone().addScaledVector(sf.right, startLat);
-        mesh.position.set(p.x, p.y + (this.buffaloTemplate ? 0.04 : 0.65), p.z);
-        mesh.rotation.y = Math.atan2(sf.right.x, sf.right.z);
-        mesh.traverse((o) => { if (o.isMesh) o.castShadow = true; });
+        mesh.position.set(p.x, p.y + (isRealModel ? 0.0 : 0.65), p.z);
+        // Models face -Z natively -> +Math.PI aligns nose along +sf.right (direction of crossing!)
+        mesh.rotation.y = Math.atan2(sf.right.x, sf.right.z) + (isRealModel ? Math.PI : 0);
+        mesh.traverse((o) => {
+          if (o.isMesh) {
+            o.castShadow = true;
+            o.receiveShadow = true;
+          }
+        });
         this.group.add(mesh);
         this.hazards.push({
           type: 'BHAINS',
           mesh,
+          isRealModel,
+          walkPhase: k * 1.9,
           owner: shooter,
           u: spawnU + (k - 1) * 0.002,
           lateral: startLat,
@@ -418,7 +432,7 @@ export class WeaponManager {
         });
       }
       this.audio.playImpactCrunch(true);
-      onEvent('BHAINS STAMPEDE AHEAD OF P1!', 'warn');
+      onEvent('🐃 BHAINS STAMPEDE AHEAD OF P1!', 'warn');
       return;
     }
 
@@ -719,9 +733,12 @@ export class WeaponManager {
 
       if (h.type === 'BHAINS') {
         h.lateral += h.latVel * dt;
+        h.walkPhase = (h.walkPhase || 0) + dt * 8.5;
         const f = this.track.getFrameAt(h.u);
         const p = f.pos.clone().addScaledVector(f.right, h.lateral);
-        h.mesh.position.set(p.x, p.y + 0.65, p.z);
+        const baseOff = h.isRealModel ? Math.abs(Math.sin(h.walkPhase)) * 0.09 : 0.65;
+        h.mesh.position.set(p.x, p.y + baseOff, p.z);
+        if (h.isRealModel) h.mesh.rotation.z = Math.sin(h.walkPhase) * 0.04;
       } else if (h.type === 'BARRAGE_RING') {
         const s = 1 + Math.sin(h.life * 18) * 0.14;
         h.mesh.scale.set(s, s, 1);
