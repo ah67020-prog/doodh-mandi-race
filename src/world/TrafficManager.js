@@ -8,7 +8,7 @@ const CORE_TRAFFIC_ASSETS = [
     type: 'w11',
     url: '/assets/models/sketchfab/karachi_w11_bus.glb',
     scale: [0.52, 0.52, 0.52],
-    rotY: 0,
+    rotY: Math.PI, // Blender -Y exports to +Z in glTF -> rotate Math.PI to face -Z forward!
     minSpd: 10,
     maxSpd: 15,
     weight: 16,
@@ -19,7 +19,7 @@ const CORE_TRAFFIC_ASSETS = [
     type: 'rickshaw',
     url: '/assets/models/sketchfab/karachi_cng_rickshaw.glb',
     scale: [1.0, 1.0, 1.0],
-    rotY: 0,
+    rotY: Math.PI,
     minSpd: 11,
     maxSpd: 16,
     weight: 28,
@@ -30,7 +30,7 @@ const CORE_TRAFFIC_ASSETS = [
     type: 'mehran',
     url: '/assets/models/sketchfab/karachi_hilux_vigo.glb',
     scale: [1.0, 1.0, 1.0],
-    rotY: 0,
+    rotY: Math.PI,
     minSpd: 15,
     maxSpd: 22,
     weight: 24,
@@ -41,7 +41,7 @@ const CORE_TRAFFIC_ASSETS = [
     type: 'bedford',
     url: '/assets/models/sketchfab/karachi_bedford_truck.glb',
     scale: [1.45, 1.0, 1.05],
-    rotY: Math.PI,
+    rotY: 0, // Already faces -Z forward in glTF!
     minSpd: 9,
     maxSpd: 14,
     weight: 16,
@@ -153,7 +153,8 @@ function extractPackVehicles(packScene) {
       clone.receiveShadow = true;
       inner.add(clone);
     }
-    if (needRot90) inner.rotation.y = Math.PI / 2;
+    // Blender -Y pack cars export to +Z in glTF -> rotate +Math.PI so headlights face -Z forward!
+    inner.rotation.y = (needRot90 ? Math.PI / 2 : 0) + Math.PI;
     inner.scale.setScalar(scale);
     grp.add(inner);
 
@@ -336,6 +337,7 @@ export class TrafficManager {
         lateral,
         targetLane: lateral,
         speed,
+        currentSpeed: speed,
         swerveTimer: 0,
         spinOffset: 0,
         leanAngle: 0,
@@ -477,7 +479,7 @@ export class TrafficManager {
     }
   }
 
-  update(dt, player, aiRacers) {
+  update(dt, player, aiRacers, activeCattle = []) {
     const events = { playerHit: null, nearMiss: null };
     if (this.hitCooldown > 0) this.hitCooldown = Math.max(0, this.hitCooldown - dt);
 
@@ -487,21 +489,61 @@ export class TrafficManager {
     for (const v of this.vehicles) {
       if (v.hitCooldown > 0) v.hitCooldown = Math.max(0, v.hitCooldown - dt);
 
-      v.u += (v.dir * v.speed * dt) / totalL;
+      // 1. Traffic-vs-Traffic & Traffic-vs-Cattle smart braking (ZERO vehicles merging through each other or buffaloes!)
+      let desiredSpd = v.speed;
+      for (const other of this.vehicles) {
+        if (other === v || other.dir !== v.dir) continue;
+        const aheadM = (other.u - v.u) * totalL * v.dir;
+        const safeGap = v.spec.halfL + other.spec.halfL + 5.5;
+        if (aheadM > 0 && aheadM < safeGap + 14.0 && Math.abs(other.lateral - v.lateral) < v.spec.halfW + other.spec.halfW + 0.85) {
+          if (aheadM < safeGap) {
+            desiredSpd = 0;
+          } else {
+            const matchSpd = other.currentSpeed ?? other.speed;
+            desiredSpd = Math.min(desiredSpd, matchSpd * 0.92);
+          }
+        }
+      }
+
+      // Stop smoothly for any crossing Water Buffalo / Sahiwal Cow in our lane!
+      for (const c of activeCattle) {
+        const aheadM = (c.u - v.u) * totalL * v.dir;
+        if (aheadM > -1.0 && aheadM < 24.0 && Math.abs(c.lateral - v.lateral) < v.spec.halfW + 2.4) {
+          desiredSpd = aheadM < 9.5 ? 0 : Math.min(desiredSpd, v.speed * 0.25);
+        }
+      }
+
+      v.currentSpeed = THREE.MathUtils.lerp(v.currentSpeed ?? v.speed, desiredSpd, Math.min(1, dt * (desiredSpd < (v.currentSpeed ?? v.speed) ? 8.5 : 2.8)));
+      v.u += (v.dir * v.currentSpeed * dt) / totalL;
 
       const relMeters = (v.u - player.u) * totalL;
       if (relMeters < -90 || v.u < 0.02 || v.u > 0.97) {
-        const spawnAheadM = 135 + Math.random() * 240;
-        const nextU = player.u + spawnAheadM / totalL;
-        if (nextU < 0.965) {
-          v.u = nextU;
-          v.nearMissed = false;
-          v.spinOffset = 0;
-          v.lateral = v.dir * (2.0 + Math.random() * 3.3);
-          v.targetLane = v.lateral;
-        } else {
-          v.u = 0.05 + Math.random() * 0.25;
+        // Find a guaranteed clear spawn gap (>= 26m from same-lane vehicles & cattle!)
+        let chosenU = 0.05 + Math.random() * 0.25;
+        let chosenLat = v.dir * (2.1 + Math.random() * 3.1);
+        for (let tries = 0; tries < 6; tries++) {
+          const spawnAheadM = 135 + Math.random() * 240;
+          const candU = player.u + spawnAheadM / totalL;
+          if (candU >= 0.965) break;
+          const candLat = v.dir * (2.1 + Math.random() * 3.1);
+          const blocked = this.vehicles.some(
+            (o) =>
+              o !== v &&
+              Math.abs(o.u - candU) * totalL < 26 &&
+              Math.abs(o.lateral - candLat) < o.spec.halfW + v.spec.halfW + 1.2
+          );
+          if (!blocked) {
+            chosenU = candU;
+            chosenLat = candLat;
+            break;
+          }
         }
+        v.u = chosenU;
+        v.lateral = chosenLat;
+        v.targetLane = chosenLat;
+        v.currentSpeed = v.speed;
+        v.nearMissed = false;
+        v.spinOffset = 0;
       }
 
       const prevLat = v.lateral;
@@ -521,7 +563,7 @@ export class TrafficManager {
         const targetLean = THREE.MathUtils.clamp(curveTurn * 4.2 - latRate * 0.06, -0.34, 0.34);
         v.leanAngle = THREE.MathUtils.lerp(v.leanAngle || 0, targetLean, Math.min(1, dt * 7));
         if (v.detailRig?.wheels) {
-          const spin = -(v.speed * dt) / 0.28;
+          const spin = -(v.currentSpeed * dt) / 0.28;
           for (const w of v.detailRig.wheels) w.rotation.x += spin;
         }
       }
@@ -536,21 +578,34 @@ export class TrafficManager {
       const hitLong = 2.65 + v.spec.halfL;
       const hitLat = 1.08 + v.spec.halfW;
 
-      if (pLongDist < hitLong && pAbsLat < hitLat && v.hitCooldown <= 0) {
-        v.hitCooldown = 0.9;
+      if (pLongDist < hitLong && pAbsLat < hitLat) {
+        // Hard physical push-out separation so Player Mazda NEVER passes inside a Hilux/Bus/Rickshaw!
         const pushSign = pLatDist >= 0 ? 1 : -1;
-        const isHeavy = v.spec.type === 'w11' || v.spec.type === 'bedford';
-        const speedKeep = isHeavy ? 0.45 : v.spec.type === 'mehran' ? 0.62 : 0.78;
-        const jolt = isHeavy ? 3.8 : 2.3;
+        const overlapLat = hitLat - pAbsLat;
+        const overlapLong = hitLong - pLongDist;
+        if (overlapLat < overlapLong) {
+          player.lateral = THREE.MathUtils.clamp(player.lateral + pushSign * (overlapLat * 0.7 + 0.12), -roadLimit - 1.5, roadLimit + 1.5);
+          v.lateral = THREE.MathUtils.clamp(v.lateral - pushSign * (overlapLat * 0.35), -roadLimit, roadLimit);
+        } else {
+          const uPush = player.u >= v.u ? 1 : -1;
+          player.u = THREE.MathUtils.clamp(player.u + (uPush * (overlapLong * 0.65 + 0.15)) / totalL, 0.008, 0.996);
+        }
 
-        player.applyImpulse(pushSign * (isHeavy ? 6.5 : 4.2), speedKeep, jolt);
-        v.lateral = THREE.MathUtils.clamp(v.lateral - pushSign * (isHeavy ? 1.1 : 2.6), -roadLimit, roadLimit);
-        v.spinOffset = -pushSign * (isHeavy ? 0.22 : 0.75);
-        v.nearMissed = true;
+        if (v.hitCooldown <= 0) {
+          v.hitCooldown = 0.9;
+          const isHeavy = v.spec.type === 'w11' || v.spec.type === 'bedford';
+          const speedKeep = isHeavy ? 0.45 : v.spec.type === 'mehran' ? 0.62 : 0.78;
+          const jolt = isHeavy ? 3.8 : 2.3;
 
-        if (this.hitCooldown <= 0) {
-          this.hitCooldown = 0.6;
-          events.playerHit = { label: v.spec.label, heavy: isHeavy };
+          player.applyImpulse(pushSign * (isHeavy ? 6.5 : 4.2), speedKeep, jolt);
+          v.lateral = THREE.MathUtils.clamp(v.lateral - pushSign * (isHeavy ? 1.1 : 2.6), -roadLimit, roadLimit);
+          v.spinOffset = -pushSign * (isHeavy ? 0.22 : 0.75);
+          v.nearMissed = true;
+
+          if (this.hitCooldown <= 0) {
+            this.hitCooldown = 0.6;
+            events.playerHit = { label: v.spec.label, heavy: isHeavy };
+          }
         }
       } else if (
         !v.nearMissed &&
@@ -567,12 +622,16 @@ export class TrafficManager {
       for (const ai of aiRacers) {
         const aLong = Math.abs(ai.u - v.u) * totalL;
         const aLat = ai.lateral - v.lateral;
-        if (aLong < hitLong && Math.abs(aLat) < hitLat && v.hitCooldown <= 0) {
+        if (aLong < hitLong && Math.abs(aLat) < hitLat) {
           const push = aLat >= 0 ? 1 : -1;
-          const isHeavy = v.spec.type === 'w11' || v.spec.type === 'bedford';
-          ai.applyImpulse(push * 4.5, isHeavy ? 0.52 : 0.76, isHeavy ? 1.4 : 0.7);
-          v.lateral = THREE.MathUtils.clamp(v.lateral - push * 1.8, -roadLimit, roadLimit);
-          v.hitCooldown = 0.7;
+          const ovLat = hitLat - Math.abs(aLat);
+          ai.lateral = THREE.MathUtils.clamp(ai.lateral + push * (ovLat * 0.75 + 0.1), -roadLimit - 0.8, roadLimit + 0.8);
+          if (v.hitCooldown <= 0) {
+            const isHeavy = v.spec.type === 'w11' || v.spec.type === 'bedford';
+            ai.applyImpulse(push * 4.5, isHeavy ? 0.52 : 0.76, isHeavy ? 1.4 : 0.7);
+            v.lateral = THREE.MathUtils.clamp(v.lateral - push * 1.8, -roadLimit, roadLimit);
+            v.hitCooldown = 0.7;
+          }
         }
       }
     }

@@ -626,6 +626,7 @@ function startRaceCountdown() {
 
   hud.setScreen('COUNTDOWN');
   hud.finishBanner.style.display = 'none';
+  pairCollisionCooldowns.clear();
   resetRaceEntities();
   envProps.resetCattleCrossings();
   pickups.setMode(state.mode, state.healthDamageEnabled);
@@ -691,8 +692,10 @@ input.on('slamRight', () => {
 
 function applyPlayerRealDamage(amount, dirSign, ignite, label) {
   if (!player || !state.healthDamageEnabled) return;
-  const dmg = Math.max(4, Math.round(amount));
-  const wrecked = player.takeDamage(dmg, dirSign, ignite);
+  const beforeHp = player.health;
+  const rawDmg = Math.max(2, Math.round(amount));
+  const wrecked = player.takeDamage(rawDmg, dirSign, ignite);
+  const actualDmg = Math.max(1, Math.round(beforeHp - player.health));
   if (wrecked) {
     const boomPos = player.worldPos.clone().add(new THREE.Vector3(0, 1.3, 0));
     damageVfx.spawnExplosion(boomPos, 1.3);
@@ -701,73 +704,102 @@ function applyPlayerRealDamage(amount, dirSign, ignite, label) {
     hud.showDamagePopup('💥 TRUCK WRECKED! ROLLOVER!', 'wreck');
     hud.showToast('💥 TRUCK WRECKED! Roadside Mechanic Recovering...', 'hit');
   } else {
-    hud.showDamagePopup(`-${dmg} HP`, 'dmg');
-    if (player.health < 38) {
-      hud.showToast(`🔥 ${label}! CRITICAL HEALTH (${Math.round(player.health)}%) — GRAB 🔧 REPAIR!`, 'hit');
+    hud.showDamagePopup(`-${actualDmg} HP`, 'dmg');
+    if (player.health <= 18) {
+      hud.showToast(`🔥 ${label}! ENGINE ON FIRE (${Math.round(player.health)}%) — GRAB 🔧 REPAIR!`, 'hit');
+    } else if (player.health <= 35) {
+      hud.showToast(`💨 ${label}! ENGINE SMOKING (${Math.round(player.health)}%)`, 'hit');
     } else if (label) {
-      hud.showToast(`${label} (-${dmg} HP)`, 'hit');
+      hud.showToast(`${label} (-${actualDmg} HP)`, 'hit');
     }
   }
 }
 
+const pairCollisionCooldowns = new Map();
+
 function resolveTruckCollisions() {
+  const nowSec = raceElapsed;
+  const totalL = track.totalLength;
+  const roadLimit = track.roadHalfWidth + 1.2;
+
   for (let i = 0; i < allRacers.length; i++) {
     for (let j = i + 1; j < allRacers.length; j++) {
       const a = allRacers[i];
       const b = allRacers[j];
-      const longDist = Math.abs(a.u - b.u) * track.totalLength;
+      const longDist = Math.abs(a.u - b.u) * totalL;
       const latDist = a.lateral - b.lateral;
-      if (longDist < 5.3 && Math.abs(latDist) < 2.35) {
+      const absLat = Math.abs(latDist);
+      const minLong = 5.45;
+      const minLat = 2.32;
+
+      if (longDist < minLong && absLat < minLat) {
+        // Hard physical push-out separation (ZERO trucks crisscrossing or overlapping!)
         const push = latDist >= 0 ? 1 : -1;
-        a.lateral += push * 0.24;
-        b.lateral -= push * 0.24;
+        const ovLat = minLat - absLat;
+        const ovLong = minLong - longDist;
+        if (ovLat < ovLong) {
+          a.lateral = THREE.MathUtils.clamp(a.lateral + push * (ovLat * 0.55 + 0.08), -roadLimit, roadLimit);
+          b.lateral = THREE.MathUtils.clamp(b.lateral - push * (ovLat * 0.55 + 0.08), -roadLimit, roadLimit);
+        } else {
+          const uPush = a.u >= b.u ? 1 : -1;
+          const uSep = (ovLong * 0.55 + 0.1) / totalL;
+          a.u = THREE.MathUtils.clamp(a.u + uPush * uSep, 0.008, 0.996);
+          b.u = THREE.MathUtils.clamp(b.u - uPush * uSep, 0.008, 0.996);
+        }
+
+        // Per-pair cooldown (0.85s) so rubbing fenders never applies 60x damage per second!
+        const pairKey = `${i}_${j}`;
+        const lastHit = pairCollisionCooldowns.get(pairKey) || -10;
+        if (nowSec - lastHit < 0.85) continue;
+        pairCollisionCooldowns.set(pairKey, nowSec);
+
         const relSpd = Math.abs(a.speed - b.speed) + Math.abs((a.lateralVel || 0) - (b.lateralVel || 0));
         const contactPos = a.worldPos.clone().lerp(b.worldPos, 0.5).add(new THREE.Vector3(0, 1.15, 0));
-        damageVfx.spawnSparks(contactPos, relSpd > 6 ? 26 : 14, relSpd > 6 ? 1.25 : 0.85);
-        if (relSpd > 5.5) damageVfx.spawnDebris(contactPos, 6, 0.95);
+        damageVfx.spawnSparks(contactPos, relSpd > 6 ? 20 : 12, relSpd > 6 ? 1.15 : 0.8);
+        if (relSpd > 6.5) damageVfx.spawnDebris(contactPos, 5, 0.9);
 
-        const heavyRam = relSpd > 7.0 || a.isBoosting || b.isBoosting;
-        const playerCollisionDmg = Math.min(28, 6 + relSpd * 1.65);
+        const heavyRam = relSpd > 8.5 || (a.isBoosting && relSpd > 5) || (b.isBoosting && relSpd > 5);
+        const playerCollisionDmg = Math.min(22, 6 + relSpd * 1.15);
 
         if (a === player) {
-          player.applyImpulse(push * 4.8, 0.86, heavyRam ? 2.8 : 1.9);
-          if (relSpd > 2.2) {
+          player.applyImpulse(push * 4.4, 0.88, heavyRam ? 2.6 : 1.7);
+          if (relSpd > 2.5) {
             weapons.spillFallingCans(player, heavyRam ? 2 : 1, 0.95, false);
-            applyPlayerRealDamage(playerCollisionDmg, push, heavyRam, `RAMMED BY ${b.truck.config.shortName}`);
+            applyPlayerRealDamage(playerCollisionDmg, push, false, `BUMPED BY ${b.truck.config.shortName}`);
           }
         }
         if (b === player) {
-          player.applyImpulse(-push * 4.8, 0.86, heavyRam ? 2.8 : 1.9);
-          if (relSpd > 2.2) {
+          player.applyImpulse(-push * 4.4, 0.88, heavyRam ? 2.6 : 1.7);
+          if (relSpd > 2.5) {
             weapons.spillFallingCans(player, heavyRam ? 2 : 1, 0.95, false);
-            applyPlayerRealDamage(playerCollisionDmg, -push, heavyRam, `RAMMED BY ${a.truck.config.shortName}`);
+            applyPlayerRealDamage(playerCollisionDmg, -push, false, `BUMPED BY ${a.truck.config.shortName}`);
           }
         }
         if (a !== player) {
-          a.applyImpulse(push * (heavyRam ? 8.0 : 4.4), heavyRam ? 0.70 : 0.88, heavyRam ? 1.5 : 0.6);
-          const aiDmg = heavyRam ? 38 : Math.min(24, 10 + relSpd * 1.5);
-          const wrecked = a.takeDamage?.(aiDmg, push, heavyRam);
+          a.applyImpulse(push * (heavyRam ? 7.2 : 4.0), heavyRam ? 0.74 : 0.90, heavyRam ? 1.3 : 0.5);
+          const aiDmg = heavyRam ? 24 : Math.min(14, 5 + relSpd * 0.9);
+          const wrecked = a.takeDamage?.(aiDmg, push, false);
           if (wrecked) {
             damageVfx.spawnExplosion(contactPos, 1.2);
             weapons.spillFallingCans(a, 6, 1.5, false);
             audio.playExplosionCrash();
             hud.showDamagePopup(`💥 ${a.truck.config.shortName} WRECKED!`, 'wreck');
             hud.showToast(`💥 CRASH ROLLOVER! ${a.truck.config.shortName} ON FIRE! 🔥`, 'bonus');
-          } else if (relSpd > 3.5) {
+          } else if (relSpd > 4.5) {
             weapons.spillFallingCans(a, 1, 0.9, false);
           }
         }
         if (b !== player) {
-          b.applyImpulse(-push * (heavyRam ? 8.0 : 4.4), heavyRam ? 0.70 : 0.88, heavyRam ? 1.5 : 0.6);
-          const aiDmg = heavyRam ? 38 : Math.min(24, 10 + relSpd * 1.5);
-          const wrecked = b.takeDamage?.(aiDmg, -push, heavyRam);
+          b.applyImpulse(-push * (heavyRam ? 7.2 : 4.0), heavyRam ? 0.74 : 0.90, heavyRam ? 1.3 : 0.5);
+          const aiDmg = heavyRam ? 24 : Math.min(14, 5 + relSpd * 0.9);
+          const wrecked = b.takeDamage?.(aiDmg, -push, false);
           if (wrecked) {
             damageVfx.spawnExplosion(contactPos, 1.2);
             weapons.spillFallingCans(b, 6, 1.5, false);
             audio.playExplosionCrash();
             hud.showDamagePopup(`💥 ${b.truck.config.shortName} WRECKED!`, 'wreck');
             hud.showToast(`💥 CRASH ROLLOVER! ${b.truck.config.shortName} ON FIRE! 🔥`, 'bonus');
-          } else if (relSpd > 3.5) {
+          } else if (relSpd > 4.5) {
             weapons.spillFallingCans(b, 1, 0.9, false);
           }
         }
@@ -1042,7 +1074,8 @@ function animate() {
       }
 
       if (racing) {
-        const trafficEvents = traffic.update(dt, player, aiRacers);
+        const activeCattle = [...envProps.getActiveCattle(), ...weapons.getActiveCattle()];
+        const trafficEvents = traffic.update(dt, player, aiRacers, activeCattle);
         if (trafficEvents.playerHit) {
           const heavy = trafficEvents.playerHit.heavy;
           const hitPos = player.worldPos.clone().addScaledVector(player.tangent, 2.2).add(new THREE.Vector3(0, 1.1, 0));

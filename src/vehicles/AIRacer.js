@@ -85,10 +85,13 @@ export class AIRacer {
 
   takeDamage(amount, dirSign = 1, ignite = false) {
     if (this.rolloverTimer > 0) return false;
-    this.stability = Math.max(0, this.stability - amount);
+    // Heavy Mazda durability: never bursts into flames or wrecks from a single bump!
+    const scaledDmg = Math.max(1, Math.round(amount * 0.45));
+    this.stability = Math.max(0, this.stability - scaledDmg);
     this.hitFlashTimer = 0.25;
-    if (ignite || this.stability < 32) {
-      this.fireTimer = Math.max(this.fireTimer, ignite ? 4.5 : 3.2);
+    // Fire ONLY at the very end of health (<= 15% HP, or <= 20% on explosive hit)!
+    if (this.stability <= 15 || (ignite && this.stability <= 20)) {
+      this.fireTimer = Math.max(this.fireTimer, this.stability <= 10 ? 4.5 : 2.8);
     }
     let wrecked = false;
     if (this.stability <= 0) {

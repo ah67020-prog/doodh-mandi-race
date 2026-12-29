@@ -340,22 +340,31 @@ export function buildNeemTreeGeometries() {
   };
 }
 
-/** Builds merged multi-card Karachi Date Palm geometries (1 curved ringed trunk + 1 arching frond crown). */
+/** Builds merged multi-card Karachi Date Palm geometries (1 smooth curved trunk + 1 arching frond crown). */
 export function buildDatePalmGeometries() {
-  const trunkParts = [];
-  const segs = 5;
-  for (let i = 0; i < segs; i++) {
-    const rBot = 0.32 - i * 0.032;
-    const rTop = 0.29 - i * 0.030;
-    const seg = new THREE.CylinderGeometry(rTop, rBot, 1.75, 7);
-    const lean = i * 0.065;
-    seg.rotateZ(lean);
-    seg.translate(Math.pow(i, 1.4) * 0.12, 0.85 + i * 1.62, 0);
-    trunkParts.push(seg);
+  // Smooth continuous curved palm trunk using TubeGeometry (zero zig-zag stacked cylinder seams!)
+  const curve = new THREE.CatmullRomCurve3([
+    new THREE.Vector3(0.0, 0.0, 0.0),
+    new THREE.Vector3(0.14, 2.2, 0.04),
+    new THREE.Vector3(0.36, 4.4, 0.08),
+    new THREE.Vector3(0.62, 6.4, 0.05),
+    new THREE.Vector3(0.84, 8.2, 0.0),
+  ]);
+  const trunkGeo = new THREE.TubeGeometry(curve, 12, 0.25, 7, false);
+  // Subtle natural taper from sturdy base (1.18x) to slender crown neck (0.68x)
+  const tPos = trunkGeo.attributes.position;
+  for (let i = 0; i < tPos.count; i++) {
+    const y = tPos.getY(i);
+    const frac = THREE.MathUtils.clamp(y / 8.2, 0, 1);
+    const cPt = curve.getPointAt(frac);
+    const taper = THREE.MathUtils.lerp(1.18, 0.68, frac);
+    tPos.setX(i, cPt.x + (tPos.getX(i) - cPt.x) * taper);
+    tPos.setZ(i, cPt.z + (tPos.getZ(i) - cPt.z) * taper);
   }
+  trunkGeo.computeVertexNormals();
 
-  // 10 arching pinnate palm frond cards fanning out from the crown (y = 8.2m)
-  const crownX = Math.pow(segs - 1, 1.4) * 0.12 + 0.12;
+  // 10 arching pinnate palm frond cards fanning out from the exact crown tip (0.84, 8.15, 0)
+  const crownX = 0.84;
   const crownY = 8.15;
   const frondParts = [];
   for (let i = 0; i < 10; i++) {
@@ -381,7 +390,7 @@ export function buildDatePalmGeometries() {
   }
 
   return {
-    trunkGeo: mergeSimpleGeometries(trunkParts),
+    trunkGeo,
     frondGeo: mergeSimpleGeometries(frondParts),
   };
 }

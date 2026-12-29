@@ -126,6 +126,14 @@ export class WeaponManager {
     this.tetherLine.visible = false;
   }
 
+  getActiveCattle() {
+    const out = [];
+    for (const h of this.hazards) {
+      if (h.type === 'BHAINS') out.push({ u: h.u, lateral: h.lateral });
+    }
+    return out;
+  }
+
   reset() {
     this.clearCombatEntities();
     for (const c of this.fallingCans) {
@@ -409,8 +417,8 @@ export class WeaponManager {
         const startLat = -6.5 - k * 2.4;
         const p = sf.pos.clone().addScaledVector(sf.right, startLat);
         mesh.position.set(p.x, p.y + (isRealModel ? 0.0 : 0.65), p.z);
-        // Models face -Z natively -> +Math.PI aligns nose along +sf.right (direction of crossing!)
-        mesh.rotation.y = Math.atan2(sf.right.x, sf.right.z) + (isRealModel ? Math.PI : 0);
+        // Blender -Y animals export to +Z forward in glTF -> atan2(sf.right.x, sf.right.z) points nose directly along +sf.right!
+        mesh.rotation.y = Math.atan2(sf.right.x, sf.right.z);
         mesh.traverse((o) => {
           if (o.isMesh) {
             o.castShadow = true;
@@ -696,13 +704,17 @@ export class WeaponManager {
               else if (p.owner === player) onEvent(`⚙️ PUNCTURED ${r.truck.config.shortName}'S TIRE!`, 'bonus');
             }
           } else if (p.type === 'PATAKHA_ROCKET') {
-            r.applyImpulse(kickSign * 9.0, 0.48, 4.6);
-            if (r.triggerRollover) r.triggerRollover(kickSign);
-            this.spillFallingCans(r, 6, 1.6, false);
-            this.damageVfx?.spawnExplosion(hitPos, 1.35);
+            r.applyImpulse(kickSign * 9.0, 0.56, 3.6);
+            this.spillFallingCans(r, wrecked ? 6 : 3, wrecked ? 1.5 : 1.15, false);
+            this.damageVfx?.spawnExplosion(hitPos, wrecked ? 1.3 : 0.9);
             this.audio.playExplosionCrash();
-            if (p.owner === player) onEvent(`🚀 PATAKHA BLAST! ${r.truck.config.shortName} ROLLED OVER! 🔥`, 'bonus');
-            else if (r === player) onEvent('🚀 BLASTED BY PATAKHA ROCKET!', 'hit');
+            if (wrecked) {
+              if (p.owner === player) onEvent(`🚀 PATAKHA WRECK! ${r.truck.config.shortName} ROLLED OVER! 🔥`, 'bonus');
+              else if (r === player) onEvent('🚀 WRECKED BY PATAKHA ROCKET!', 'hit');
+            } else {
+              if (p.owner === player) onEvent(`🚀 PATAKHA HIT! ${r.truck.config.shortName} (${Math.round(r.stability)}% HP)`, 'bonus');
+              else if (r === player) onEvent('🚀 HIT BY PATAKHA ROCKET!', 'hit');
+            }
           } else if (p.type === 'MILK_JET') {
             r.applyImpulse(kickSign * 4.8, 0.86, 1.1);
           } else {
@@ -749,10 +761,9 @@ export class WeaponManager {
           for (const r of allRacers) {
             if (Math.abs(r.u - h.u) * totalL < 5.5 && Math.abs(r.lateral - h.lateral) < 3.8) {
               const kickSign = r.lateral >= h.lateral ? 1 : -1;
-              r.applyImpulse(kickSign * 9.5, 0.50, 4.8);
-              if (r.triggerRollover) r.triggerRollover(kickSign);
-              else r.takeDamage?.(50, kickSign, true);
-              this.spillFallingCans(r, 5, 1.5, false);
+              r.applyImpulse(kickSign * 8.5, 0.56, 3.8);
+              const wr = r.takeDamage?.(34, kickSign, true);
+              this.spillFallingCans(r, wr ? 5 : 2, wr ? 1.4 : 1.05, false);
             }
           }
         }

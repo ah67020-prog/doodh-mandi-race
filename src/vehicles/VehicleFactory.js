@@ -147,6 +147,7 @@ export class VehicleFactory {
     const anchors = {};
     const emissiveMats = [];
     const taillightMats = [];
+    const reverseLightMats = [];
     const seenMats = new Set();
     let frontModAnchor = null;
     let activeModMesh = null;
@@ -219,6 +220,9 @@ export class VehicleFactory {
               emissiveMats.push(m);
               if (ml.includes('taillight') || ml.includes('brake') || (ml.includes('red') && ml.includes('light'))) {
                 taillightMats.push(m);
+              }
+              if (ml.includes('reverse')) {
+                reverseLightMats.push(m);
               }
             }
           }
@@ -343,6 +347,7 @@ export class VehicleFactory {
       anchors,
       emissiveMats,
       taillightMats,
+      reverseLightMats,
       isFlippedZ,
       hasTwinStacks: Boolean(config.hasTwinStacks || (anchors.Anchor_Exhaust_L && anchors.Anchor_Exhaust_R)),
       nameplate,

@@ -64,6 +64,17 @@ export class EnvironmentProps {
     }
   }
 
+  /** Returns all crossing cattle currently near/on the road so traffic brakes smoothly instead of clipping through them! */
+  getActiveCattle() {
+    const out = [];
+    for (const c of this._cattleCrossings) {
+      if (Math.abs(c.lateral) < this.track.roadHalfWidth + 4.5) {
+        out.push({ u: c.u, lateral: c.lateral });
+      }
+    }
+    return out;
+  }
+
   /** Honking Karachi pressure horn scares crossing buffaloes/cows quickly off the road! */
   scatterCrossingCattle(playerU) {
     const totalL = this.track.totalLength;
@@ -710,12 +721,12 @@ export class EnvironmentProps {
         }
       }
 
-      // 2. Occasional Real Water Buffalo & Sahiwal Cow Crossing Hazards in Zone 1 (Cattle Colony)!
+      // 2. Occasional Real Water Buffalo & Sahiwal Cow Crossing Hazards strictly on Zone 1 Dirt Road!
       const crossingDefs = [
-        { u: 0.098, dir: 1, useCow: false, walkSpeed: 2.15, label: 'WATER BUFFALO' },
-        { u: 0.172, dir: -1, useCow: true, walkSpeed: 2.35, label: 'SAHIWAL COW' },
-        { u: 0.248, dir: 1, useCow: false, walkSpeed: 2.05, label: 'WATER BUFFALO' },
-        { u: 0.318, dir: -1, useCow: true, walkSpeed: 2.25, label: 'SAHIWAL COW' },
+        { u: 0.088, dir: 1, useCow: false, walkSpeed: 2.15, label: 'WATER BUFFALO' },
+        { u: 0.158, dir: -1, useCow: true, walkSpeed: 2.35, label: 'SAHIWAL COW' },
+        { u: 0.228, dir: 1, useCow: false, walkSpeed: 2.05, label: 'WATER BUFFALO' },
+        { u: 0.295, dir: -1, useCow: true, walkSpeed: 2.25, label: 'SAHIWAL COW' },
       ];
       for (const cd of crossingDefs) {
         const tpl = cd.useCow ? (realCow || realBuffalo) : (realBuffalo || realCow);
@@ -724,10 +735,10 @@ export class EnvironmentProps {
         const startLat = -cd.dir * (this.track.roadHalfWidth + 4.8);
         const p = f.pos.clone().addScaledVector(f.right, startLat);
         const gy = this.track.getTerrainY(cd.u, startLat);
-        // Models face -Z natively -> align nose along +cd.dir * f.right!
+        // Blender -Y animals export to +Z forward in glTF -> atan2(dirX, dirZ) points nose directly along walk direction!
         const walkDirX = f.right.x * cd.dir;
         const walkDirZ = f.right.z * cd.dir;
-        const yaw = Math.atan2(walkDirX, walkDirZ) + Math.PI;
+        const yaw = Math.atan2(walkDirX, walkDirZ);
 
         const animal = tpl.clone(true);
         animal.position.set(p.x, gy - 0.01, p.z);

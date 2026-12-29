@@ -147,21 +147,24 @@ export class PlayerController {
   }
 
   /**
-   * Real progressive damage system:
-   * - Reduces Health (stays down until repaired via 🔧 Repair Crate or roadside tow!)
-   * - < 68% HP: radiator smoke + mild power loss
-   * - < 38% HP: engine catches FIRE + heavy smoke + steering pull
-   * - 0% HP: full violent 70° rollover wreck crash + 2.6s roadside mechanic recovery to 70% HP!
+   * Tough Commercial Truck Progressive Damage System:
+   * - 100%–56% HP: Clean running
+   * - 55%–29% HP: Light radiator steam/smoke
+   * - 28%–16% HP: Thick dark engine smoke + minor power drop
+   * - <= 15% HP (End of Health ONLY!): Engine catches FIRE!
+   * - 0% HP: Full 70° rollover wreck crash + roadside recovery to 75% HP!
    */
   takeDamage(amount, dirSign = 1, ignite = false) {
     if (!this.healthDamageEnabled || this.rolloverTimer > 0) return false;
-    const dmg = Math.max(1, Math.round(amount));
+    // Heavy steel-framed Mazda absorbs hits smoothly (never catches fire instantly!)
+    const dmg = Math.max(1, Math.round(amount * 0.52));
     this.health = Math.max(0, this.health - dmg);
     this.stability = this.health;
-    this.hitShakeTimer = Math.max(this.hitShakeTimer, Math.min(0.65, 0.22 + dmg * 0.012));
+    this.hitShakeTimer = Math.max(this.hitShakeTimer, Math.min(0.55, 0.18 + dmg * 0.012));
 
-    if (ignite || this.health < 38) {
-      this.fireTimer = Math.max(this.fireTimer, this.health < 25 ? 6.0 : 3.8);
+    // Fire ONLY ignites at the very end of health (<= 15% HP, or <= 20% on explosive ignite hit)!
+    if (this.health <= 15 || (ignite && this.health <= 20)) {
+      this.fireTimer = Math.max(this.fireTimer, this.health <= 10 ? 6.0 : 3.5);
     }
 
     if (this.health <= 0) {
@@ -183,7 +186,7 @@ export class PlayerController {
   heal(amount = 35) {
     this.health = Math.min(100, this.health + amount);
     this.stability = this.health;
-    if (this.health >= 42) this.fireTimer = 0;
+    if (this.health > 18) this.fireTimer = 0;
     this.flatTireTimer = 0;
     this.stallTimer = 0;
   }
@@ -363,18 +366,19 @@ export class PlayerController {
       this.speed += accelForce * dt;
     }
 
-    // Real Heavy Commercial Braking (affected by cargo weight + surface grip!) + Smooth Reverse
+    // Real Heavy Commercial Braking (affected by cargo weight + surface grip!) + Smooth Reverse Gear ('R')
     if (brake > 0) {
-      if (this.speed > 0.6) {
+      if (this.speed > 0.5) {
         const brakeDecel = 31.0 * tireGrip * massFactor;
         this.speed = Math.max(0, this.speed - brakeDecel * dt);
       } else {
-        this.speed = Math.max(-7.5, this.speed - 11.5 * dt);
+        // Engage Reverse Gear cleanly up to -11.0 m/s (~40 km/h)!
+        this.speed = Math.max(-11.0, this.speed - 13.5 * dt);
       }
     }
 
     // Realistic Engine Braking (Jake-brake compression drag when lifting off throttle) + Rolling/Aero Drag
-    const engineBrake = throttle === 0 && brake === 0 && this.speed > 1.5 ? 1.65 : 0;
+    const engineBrake = throttle === 0 && brake === 0 && Math.abs(this.speed) > 1.0 ? 1.85 : 0;
     const aeroDrag = 0.0042 * this.speed * Math.abs(this.speed);
     this.speed -= (this.speed * rollingDrag + aeroDrag + Math.sign(this.speed) * engineBrake) * dt;
     if (wrecked) this.speed = THREE.MathUtils.lerp(this.speed, 0, Math.min(1, dt * 2.4));
@@ -382,22 +386,24 @@ export class PlayerController {
     if (this.speed > maxMs) {
       this.speed = THREE.MathUtils.lerp(this.speed, maxMs, dt * 3.0);
     }
-    this.speed = THREE.MathUtils.clamp(this.speed, -7.5, maxMs * 1.18);
+    this.speed = THREE.MathUtils.clamp(this.speed, -11.0, maxMs * 1.18);
 
-    // Dynamic brake-light intensity
+    // Dynamic brake-light intensity (lit during braking; reverse uses bright white Mat_Light_Reverse instead!)
     const decelRate = (this.prevSpeed - this.speed) / Math.max(dt, 0.008);
+    const brakingForward = brake > 0 && this.speed > 0.35;
     const targetBrake =
-      brake > 0 ? 1.0 : decelRate > 3.2 ? THREE.MathUtils.clamp((decelRate - 2.5) / 8.0, 0.35, 1.0) : 0.0;
+      brakingForward ? 1.0 : decelRate > 3.2 && this.speed > 1.0 ? THREE.MathUtils.clamp((decelRate - 2.5) / 8.0, 0.35, 1.0) : 0.0;
     this.brakeIntensity = THREE.MathUtils.lerp(this.brakeIntensity, targetBrake, Math.min(1, dt * 14));
 
-    // Speed-Sensitive Commercial Steering + Natural Return-to-Center + Dirt/Water Slip Angle!
+    // Speed-Sensitive Commercial Steering + Natural Return-to-Center + Proper Reverse Steering!
     const steerRate = Math.abs(steer) > 0.01 ? 7.5 : 10.5; // Fast natural return-to-center
     this.steerSmooth = THREE.MathUtils.lerp(this.steerSmooth, steer, Math.min(1, dt * steerRate));
 
     const speedRatio = THREE.MathUtils.clamp(Math.abs(this.speed) / 30.0, 0, 1);
     const speedSteerCurve = THREE.MathUtils.lerp(1.18, 0.64, speedRatio); // Nimble low-speed, planted highway stability!
-    const moveFactor = THREE.MathUtils.clamp(Math.abs(this.speed) / 7.5, 0.14, 1.0);
-    const dirSign = this.speed >= -0.2 ? 1 : -1;
+    const moveFactor = THREE.MathUtils.clamp(Math.abs(this.speed) / 6.0, 0.0, 1.0);
+    const isReversing = this.speed < -0.25;
+    const dirSign = isReversing ? -1 : 1;
 
     const targetLatVel = this.steerSmooth * 11.4 * stats.handling * tireGrip * speedSteerCurve * moveFactor * dirSign;
     const lateralGripResponse = (4.8 * tireGrip) * (0.85 + 0.15 * massFactor);
@@ -405,7 +411,7 @@ export class PlayerController {
     this.lateral += this.lateralVel * dt;
 
     // Realistic slip-angle drift on loose Karachi dirt & flooded canal water!
-    const desiredSlip = (targetLatVel - this.lateralVel) * (1.28 - tireGrip) * 0.045;
+    const desiredSlip = isReversing ? 0 : (targetLatVel - this.lateralVel) * (1.28 - tireGrip) * 0.045;
     this.slipAngle = THREE.MathUtils.lerp(this.slipAngle, THREE.MathUtils.clamp(desiredSlip, -0.22, 0.22), Math.min(1, dt * 6));
 
     // Guardrail / Dirt Bank boundary (scraping speed loss + body knockback)
@@ -420,9 +426,15 @@ export class PlayerController {
       this.speed *= 0.91;
     }
 
-    // Advance along spline
+    // Advance along spline (clamp smoothly at start gate if reversing so truck never jitters!)
     const du = (this.speed * dt) / this.track.totalLength;
-    this.u = THREE.MathUtils.clamp(this.u + du, 0.008, 0.996);
+    const nextU = this.u + du;
+    if (nextU <= 0.008 && this.speed < 0) {
+      this.u = 0.008;
+      this.speed = 0;
+    } else {
+      this.u = THREE.MathUtils.clamp(nextU, 0.008, 0.996);
+    }
 
     if (!this.finished && this.u >= 0.985) {
       this.finished = true;
@@ -435,12 +447,12 @@ export class PlayerController {
 
     const cargoLoadRoll = 1.0 + Math.max(0, 24 - this.spilledCans) * 0.012; // Full milk load rolls noticeably more!
     const targetRoll = THREE.MathUtils.clamp(
-      (-this.steerSmooth * 0.105 * moveFactor - this.lateralVel * 0.0075) * cargoLoadRoll,
+      (-this.steerSmooth * dirSign * 0.105 * moveFactor - this.lateralVel * 0.0075) * cargoLoadRoll,
       -0.21,
       0.21
     );
     const targetPitch = THREE.MathUtils.clamp(
-      longAccel * 0.0046 + (this.isBoosting ? 0.032 : 0) - (brake > 0 ? 0.068 : 0),
+      longAccel * 0.0046 + (this.isBoosting ? 0.032 : 0) - (brakingForward ? 0.068 : 0),
       -0.13,
       0.10
     );
@@ -452,9 +464,10 @@ export class PlayerController {
     this.pitchVel += ((targetPitch - this.bodyPitch) * 58.0 - this.pitchVel * 8.6) * dt;
     this.bodyPitch += this.pitchVel * dt;
 
+    // Reverse heading offset honors dirSign so the rear swings into the turn naturally when backing up!
     this.headingOffset = THREE.MathUtils.lerp(
       this.headingOffset,
-      -this.steerSmooth * 0.14 * moveFactor - this.slipAngle,
+      -this.steerSmooth * dirSign * 0.15 * moveFactor - this.slipAngle,
       Math.min(1, dt * 7)
     );
 

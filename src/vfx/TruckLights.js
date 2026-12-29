@@ -446,6 +446,7 @@ export class TruckLights {
         artGroup: artInst,
         emissiveMats: r.truck.emissiveMats || [],
         taillightMats: r.truck.taillightMats || [],
+        reverseLightMats: r.truck.reverseLightMats || [],
       });
     }
   }
@@ -513,6 +514,11 @@ export class TruckLights {
       // Brighten Mat_Light_Taillight_Red sharply on braking!
       for (const tm of rig.taillightMats || []) {
         tm.emissiveIntensity = timeEmissive + b * 3.8;
+      }
+      // Brighten white Mat_Light_Reverse backup lamps ONLY when driving in Reverse ('R')!
+      const isReversing = rig.racer.gear === 'R' || (rig.racer.speed || 0) < -0.35;
+      for (const rm of rig.reverseLightMats || []) {
+        rm.emissiveIntensity = isReversing ? 4.8 : 0.12;
       }
 
       rig.brakeMat.emissiveIntensity = baseEmissive + b * 4.2;

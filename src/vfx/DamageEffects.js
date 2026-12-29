@@ -2,16 +2,35 @@ import * as THREE from 'three';
 
 function createSoftFlameTexture() {
   const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
+  c.width = 128;
+  c.height = 128;
   const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(32, 32, 2, 32, 32, 30);
-  g.addColorStop(0.0, 'rgba(255,255,255,1.0)');
-  g.addColorStop(0.35, 'rgba(255,220,130,0.88)');
-  g.addColorStop(0.70, 'rgba(255,95,20,0.42)');
-  g.addColorStop(1.0, 'rgba(80,20,0,0.0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
+  ctx.clearRect(0, 0, 128, 128);
+
+  // Multi-lobe turbulent organic flame tongue (bright core at bottom-center, wispy licking tongues rising upward!)
+  const lobes = [
+    { x: 64, y: 78, rx: 32, ry: 38, a: 0.95 },
+    { x: 52, y: 58, rx: 22, ry: 34, a: 0.72 },
+    { x: 76, y: 60, rx: 20, ry: 32, a: 0.68 },
+    { x: 62, y: 40, rx: 16, ry: 30, a: 0.52 },
+    { x: 70, y: 34, rx: 12, ry: 24, a: 0.36 },
+  ];
+  for (const lb of lobes) {
+    ctx.save();
+    ctx.translate(lb.x, lb.y);
+    ctx.scale(1, lb.ry / lb.rx);
+    const g = ctx.createRadialGradient(0, 0, 2, 0, 0, lb.rx);
+    g.addColorStop(0.0, `rgba(255,252,230,${lb.a})`);
+    g.addColorStop(0.32, `rgba(255,190,72,${lb.a * 0.85})`);
+    g.addColorStop(0.68, `rgba(235,68,14,${lb.a * 0.42})`);
+    g.addColorStop(1.0, 'rgba(90,12,0,0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(0, 0, lb.rx, 0, Math.PI * 2);
+    ctx.fill();
+    ctx.restore();
+  }
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -19,16 +38,31 @@ function createSoftFlameTexture() {
 
 function createDarkSmokeTexture() {
   const c = document.createElement('canvas');
-  c.width = 64;
-  c.height = 64;
+  c.width = 128;
+  c.height = 128;
   const ctx = c.getContext('2d');
-  const g = ctx.createRadialGradient(32, 32, 4, 32, 32, 30);
-  g.addColorStop(0.0, 'rgba(22,22,26,0.92)');
-  g.addColorStop(0.50, 'rgba(32,32,38,0.62)');
-  g.addColorStop(0.82, 'rgba(45,45,52,0.20)');
-  g.addColorStop(1.0, 'rgba(45,45,52,0.0)');
-  ctx.fillStyle = g;
-  ctx.fillRect(0, 0, 64, 64);
+  ctx.clearRect(0, 0, 128, 128);
+
+  // Billowing multi-puff volumetric smoke cloud (zero hard circle edges or polka dots!)
+  const puffs = [
+    { x: 64, y: 64, r: 44, a: 0.52 },
+    { x: 46, y: 54, r: 34, a: 0.44 },
+    { x: 82, y: 56, r: 32, a: 0.42 },
+    { x: 56, y: 80, r: 30, a: 0.38 },
+    { x: 76, y: 78, r: 28, a: 0.35 },
+    { x: 62, y: 42, r: 28, a: 0.34 },
+  ];
+  for (const pf of puffs) {
+    const g = ctx.createRadialGradient(pf.x, pf.y, 3, pf.x, pf.y, pf.r);
+    g.addColorStop(0.0, `rgba(28,28,32,${pf.a})`);
+    g.addColorStop(0.55, `rgba(42,42,48,${pf.a * 0.55})`);
+    g.addColorStop(1.0, 'rgba(55,55,62,0.0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.arc(pf.x, pf.y, pf.r, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
   const tex = new THREE.CanvasTexture(c);
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
@@ -326,68 +360,88 @@ export class DamageEffects {
     sw.mesh.visible = true;
   }
 
-  /** Continuous real damage fire, engine smoke, rollover scraping sparks & turbo silencer flames! */
+  /** Continuous real damage fire (ONLY at end of health <= 15%), airflow-drifted hood smoke & rollover sparks! */
   emitContinuousTruckFX(allRacers, dt) {
     for (const r of allRacers) {
       if (!r || !r.worldPos) continue;
       const hp = r.stability ?? 100;
-      const onFire = (r.fireTimer || 0) > 0 || hp < 30;
-      const smoking = hp < 65 || (r.stallTimer || 0) > 0 || (r.rolloverTimer || 0) > 0;
       const rolling = (r.rolloverTimer || 0) > 0;
+      // Fire ONLY at the very end of health (<= 15% HP) or during a fatal rollover wreck!
+      const onFire = rolling || hp <= 15 || ((r.fireTimer || 0) > 0 && hp <= 20);
+      // Progressive smoke ladder: light radiator steam below 55%, thick dark charcoal smoke below 28%
+      const heavySmoke = onFire || hp <= 28;
+      const smoking = heavySmoke || hp <= 55 || (r.stallTimer || 0) > 0;
 
-      // Engine hood point (front of cab)
+      // Engine hood seam point (front of cab)
       const hoodPos = this._tmpPos.copy(r.worldPos);
       if (r.tangent) {
-        hoodPos.addScaledVector(r.tangent, 1.55);
+        hoodPos.addScaledVector(r.tangent, 1.65);
       }
-      hoodPos.y += 1.45;
+      hoodPos.y += 1.38;
 
-      if (onFire && Math.random() < dt * 28) {
+      // Realistic slipstream velocity: moving truck blows smoke & flames smoothly backward over the cab!
+      const truckSpd = r.speed || 0;
+      const slipX = r.tangent ? -r.tangent.x * truckSpd * 0.36 : 0;
+      const slipZ = r.tangent ? -r.tangent.z * truckSpd * 0.36 : 0;
+
+      if (onFire && Math.random() < dt * (rolling ? 34 : 24)) {
+        // Multi-layered realistic fire: hot yellow-white base core + licking orange-crimson tongues
+        const hotCore = Math.random() < 0.38;
         this.spawnFlame(
-          hoodPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.85, (Math.random() - 0.2) * 0.45, (Math.random() - 0.5) * 0.85)),
-          new THREE.Vector3((Math.random() - 0.5) * 1.4, 3.2 + Math.random() * 2.5, (Math.random() - 0.5) * 1.4),
-          0.55,
-          1.65,
-          0.34 + Math.random() * 0.22,
-          Math.random() < 0.35 ? 0xffe066 : 0xff5a00
+          hoodPos.clone().add(
+            new THREE.Vector3(
+              (Math.random() - 0.5) * 0.72,
+              (Math.random() - 0.2) * 0.28,
+              (Math.random() - 0.5) * 0.72
+            )
+          ),
+          new THREE.Vector3(
+            slipX * 0.75 + (Math.random() - 0.5) * 1.0,
+            2.4 + Math.random() * 2.2,
+            slipZ * 0.75 + (Math.random() - 0.5) * 1.0
+          ),
+          hotCore ? 0.32 : 0.44,
+          hotCore ? 0.85 : 1.32,
+          hotCore ? 0.22 + Math.random() * 0.14 : 0.34 + Math.random() * 0.20,
+          hotCore ? 0xfff0a6 : Math.random() < 0.55 ? 0xff6b00 : 0xd9260f
         );
       }
 
-      if (smoking && Math.random() < dt * (onFire ? 20 : 12)) {
-        this.spawnSmoke(
-          hoodPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 0.7, 0.35, (Math.random() - 0.5) * 0.7)),
-          new THREE.Vector3((Math.random() - 0.5) * 1.6, 3.4 + Math.random() * 2.4, (Math.random() - 0.5) * 1.6),
-          0.55,
-          2.6,
-          0.95 + Math.random() * 0.45,
-          onFire ? 0.14 : 0.36
-        );
-      }
-
-      // Scraping sparks shower while a rival truck slides on its side during a Rollover!
-      if (rolling && r.speed > 2.5 && Math.random() < dt * 24) {
-        const scrapePos = r.worldPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.2, 0.35, (Math.random() - 0.5) * 1.8));
-        this.spawnSparks(scrapePos, 4, 0.85, 0xffaa33);
-      }
-
-      // Turbo Afterburner Flame Puffs directly on the real exhaust silencer(s) during NOS Boost!
-      if (r.isBoosting && Math.random() < dt * 36) {
-        const ancL = r.truck?.anchors?.Anchor_Exhaust_L;
-        const ancR = r.truck?.anchors?.Anchor_Exhaust_R;
-        const exList = [ancL, ancR].filter(Boolean);
-        for (const anc of exList) {
-          anc.getWorldPosition(this._tmpFwd);
-          const backVel = r.tangent ? r.tangent.clone().multiplyScalar(-3.5) : new THREE.Vector3(0, 0.6, 3.5);
-          backVel.y += 0.65;
-          this.spawnFlame(
-            this._tmpFwd,
-            backVel,
-            0.22,
-            0.52,
-            0.14,
-            Math.random() < 0.45 ? 0x60a5fa : 0xff922b
+      if (smoking) {
+        const rate = onFire ? 22 : heavySmoke ? 13 : 6.5;
+        if (Math.random() < dt * rate) {
+          // Light pale radiator steam (55%-29%) -> thick dark grey/black oil smoke (<=28% / fire)
+          const shade = onFire ? 0.11 : heavySmoke ? 0.22 : 0.52;
+          this.spawnSmoke(
+            hoodPos.clone().add(
+              new THREE.Vector3(
+                (Math.random() - 0.5) * 0.55,
+                0.28 + Math.random() * 0.2,
+                (Math.random() - 0.5) * 0.55
+              )
+            ),
+            new THREE.Vector3(
+              slipX + (Math.random() - 0.5) * 1.1,
+              2.6 + Math.random() * 2.0,
+              slipZ + (Math.random() - 0.5) * 1.1
+            ),
+            onFire ? 0.48 : 0.36,
+            onFire ? 2.55 : heavySmoke ? 2.05 : 1.45,
+            onFire ? 1.15 + Math.random() * 0.45 : 0.85 + Math.random() * 0.35,
+            shade
           );
         }
+      }
+
+      // Occasional tiny orange ember spark when critically damaged (16%-28% HP) right before catching fire!
+      if (!onFire && hp <= 28 && hp > 15 && Math.random() < dt * 4.5) {
+        this.spawnSparks(hoodPos, 2, 0.45, 0xff9a2e);
+      }
+
+      // Scraping sparks shower while a truck slides on its side during a Rollover!
+      if (rolling && Math.abs(truckSpd) > 2.0 && Math.random() < dt * 22) {
+        const scrapePos = r.worldPos.clone().add(new THREE.Vector3((Math.random() - 0.5) * 1.2, 0.32, (Math.random() - 0.5) * 1.8));
+        this.spawnSparks(scrapePos, 4, 0.85, 0xffaa33);
       }
     }
   }
@@ -440,13 +494,17 @@ export class DamageEffects {
         continue;
       }
       p.pos.addScaledVector(p.vel, dt);
-      p.vel.multiplyScalar(Math.max(0, 1 - dt * 1.8));
+      p.vel.y += 1.4 * dt; // Natural buoyant flame rise
+      p.vel.multiplyScalar(Math.max(0, 1 - dt * 2.1));
       const t = p.age / p.life;
-      const size = THREE.MathUtils.lerp(p.sizeStart, p.sizeEnd, t) * (1 - t * 0.55);
+      // Realistic vertical tongue stretch (taller than wide) + smooth fade-out at tip!
+      const env = Math.sin(Math.min(1, t) * Math.PI);
+      const sizeW = THREE.MathUtils.lerp(p.sizeStart, p.sizeEnd, t) * (0.45 + 0.55 * env);
+      const sizeH = sizeW * (1.28 + t * 0.42);
       this._dummy.position.copy(p.pos);
       if (camQuat) this._dummy.quaternion.copy(camQuat);
-      this._dummy.rotateZ(p.rot + t * 2.5);
-      this._dummy.scale.set(size, size, size);
+      this._dummy.rotateZ((p.rot - Math.PI) * 0.14 + Math.sin(p.age * 16 + p.rot) * 0.12);
+      this._dummy.scale.set(sizeW, sizeH, sizeW);
       this._dummy.updateMatrix();
       this.flameMesh.setMatrixAt(i, this._dummy.matrix);
     }
@@ -468,12 +526,15 @@ export class DamageEffects {
         continue;
       }
       p.pos.addScaledVector(p.vel, dt);
-      p.vel.multiplyScalar(Math.max(0, 1 - dt * 1.4));
+      p.vel.y += 0.9 * dt; // Buoyant rising smoke curl
+      p.vel.multiplyScalar(Math.max(0, 1 - dt * 1.35));
       const t = p.age / p.life;
-      const size = THREE.MathUtils.lerp(p.sizeStart, p.sizeEnd, t) * (t < 0.7 ? 1.0 : (1 - t) / 0.3);
+      const fadeIn = Math.min(1, t / 0.16);
+      const fadeOut = t < 0.62 ? 1.0 : (1 - t) / 0.38;
+      const size = THREE.MathUtils.lerp(p.sizeStart, p.sizeEnd, t) * fadeIn * fadeOut;
       this._dummy.position.copy(p.pos);
       if (camQuat) this._dummy.quaternion.copy(camQuat);
-      this._dummy.rotateZ(p.rot + t * 1.4);
+      this._dummy.rotateZ(p.rot + t * 0.9);
       this._dummy.scale.set(size, size, size);
       this._dummy.updateMatrix();
       this.smokeMesh.setMatrixAt(i, this._dummy.matrix);
