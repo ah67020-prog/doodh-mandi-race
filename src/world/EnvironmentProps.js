@@ -342,7 +342,7 @@ export class EnvironmentProps {
         const p = f.pos.clone().addScaledVector(f.right, lat);
         const gy = this.track.getTerrainY(j.u, lat);
         const clone = oldTree.clone(true);
-        clone.position.set(p.x, gy - 0.12, p.z);
+        clone.position.set(p.x, gy - 0.42, p.z);
         clone.rotation.y = j.u * 40;
         clone.scale.setScalar(j.scale);
         this.group.add(clone);

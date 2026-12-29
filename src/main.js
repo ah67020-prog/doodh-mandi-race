@@ -494,9 +494,9 @@ function spawnGrid() {
   player.combatState = combatPhysics.attachToTruck(playerTruck.root, 'player', {
     bodyPivot: playerTruck.bodyPivot,
     isFlippedZ: playerTruck.isFlippedZ,
-    mountTurret: true,
-    mountBullbar: true,
-    mountSpillBarrel: true,
+    mountTurret: false,
+    mountBullbar: false,
+    mountSpillBarrel: false,
     manageWheels: false,
     applyBodyTransform: false,
   });
@@ -518,9 +518,9 @@ function spawnGrid() {
     ai.combatState = combatPhysics.attachToTruck(aiTruck.root, cfg.id, {
       bodyPivot: aiTruck.bodyPivot,
       isFlippedZ: aiTruck.isFlippedZ,
-      mountTurret: true,
+      mountTurret: false,
       mountBullbar: false,
-      mountSpillBarrel: true,
+      mountSpillBarrel: false,
       manageWheels: false,
       applyBodyTransform: false,
     });
