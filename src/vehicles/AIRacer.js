@@ -17,8 +17,10 @@ export class AIRacer {
     this.targetLane = startLane;
     this.speed = 0;
     this.lateralVel = 0;
-    this.laneTimer = 1.5 + Math.random() * 2.5;
+    this.laneTimer = 0.4 + Math.random() * 0.5;
     this.stability = 100;
+    this.damageIFrameTimer = 0;
+    this.cansRemaining = 24;
     this.slowTimer = 0;
     this.flatTireTimer = 0;
     this.spinoutTimer = 0;
@@ -50,6 +52,8 @@ export class AIRacer {
     this.speed = 0;
     this.lateralVel = 0;
     this.stability = 100;
+    this.damageIFrameTimer = 0;
+    this.cansRemaining = 24;
     this.slowTimer = 0;
     this.flatTireTimer = 0;
     this.spinoutTimer = 0;
@@ -71,15 +75,19 @@ export class AIRacer {
     this.syncVisuals(0);
   }
 
-  /** Triggers a real physical rollover crash + fire wreck when hit hard or stability hits 0! */
+  get currentMassKg() {
+    return 3400 + Math.max(0, this.cansRemaining ?? 24) * 60;
+  }
+
+  /** Triggers a controlled dramatic side-lean crash (capped to ±33 deg — NEVER rolls upside down onto roof!) */
   triggerRollover(dirSign = 1) {
     if (this.rolloverTimer > 0.3) return;
-    this.rolloverTimer = 2.85;
+    this.rolloverTimer = 2.45;
     this.rolloverDir = dirSign >= 0 ? 1 : -1;
-    this.fireTimer = Math.max(this.fireTimer, 5.2);
-    this.slowTimer = Math.max(this.slowTimer, 3.0);
-    this.lateralVel += this.rolloverDir * 7.5;
-    this.speed *= 0.42;
+    this.fireTimer = Math.max(this.fireTimer, 4.5);
+    this.slowTimer = Math.max(this.slowTimer, 2.6);
+    this.lateralVel += this.rolloverDir * 4.2;
+    this.speed *= 0.45;
     this.stability = 0;
     for (const lid of this.truck.lids) {
       lid.userData.popVel = 2.8 + Math.random() * 2.2;
@@ -87,18 +95,21 @@ export class AIRacer {
     this.updateNameplate();
   }
 
-  takeDamage(amount, dirSign = 1, ignite = false) {
+  takeDamage(amount, dirSign = 1, ignite = false, allowRollover = true) {
     if (this.rolloverTimer > 0) return false;
-    // Heavy Mazda durability: never bursts into flames or wrecks from a single bump!
-    const scaledDmg = Math.max(1, Math.round(amount * 0.45));
-    this.stability = Math.max(0, this.stability - scaledDmg);
+    if (!allowRollover && this.damageIFrameTimer > 0) return false;
+    if (!allowRollover) this.damageIFrameTimer = 0.80;
+
+    // Heavy Mazda durability: routine pack rubbing never flips AI onto their roof!
+    const scaledDmg = Math.max(1, Math.round(amount * 0.42));
+    this.stability = Math.max(allowRollover ? 0 : 12, this.stability - scaledDmg);
     this.hitFlashTimer = 0.25;
     // Fire ONLY at the very end of health (<= 15% HP, or <= 20% on explosive hit)!
     if (this.stability <= 15 || (ignite && this.stability <= 20)) {
       this.fireTimer = Math.max(this.fireTimer, this.stability <= 10 ? 4.5 : 2.8);
     }
     let wrecked = false;
-    if (this.stability <= 0) {
+    if (allowRollover && this.stability <= 0) {
       this.triggerRollover(dirSign);
       wrecked = true;
     } else {
@@ -142,41 +153,39 @@ export class AIRacer {
     const f = this.track.getFrameAt(this.u);
 
     if (this.slowTimer > 0) this.slowTimer = Math.max(0, this.slowTimer - dt);
+    if (this.damageIFrameTimer > 0) this.damageIFrameTimer = Math.max(0, this.damageIFrameTimer - dt);
     if (this.flatTireTimer > 0) this.flatTireTimer = Math.max(0, this.flatTireTimer - dt);
     if (this.spinoutTimer > 0) this.spinoutTimer = Math.max(0, this.spinoutTimer - dt);
     if (this.fireTimer > 0) this.fireTimer = Math.max(0, this.fireTimer - dt);
     if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
 
-    // Physical Rollover Animation State (dramatic 70 deg side-slide cleanly ABOVE the road -> smoothly rights onto wheels!)
+    // Controlled Heavy-Truck Side-Slide Wreck (capped to ±33 deg / ±0.58 rad -> strong self-righting, NEVER rolls onto roof!)
     if (this.rolloverTimer > 0) {
       this.rolloverTimer = Math.max(0, this.rolloverTimer - dt);
-      const elapsed = 2.85 - this.rolloverTimer;
-      if (elapsed < 0.55) {
-        // Violent flip up onto side + airborne hop!
-        const p = elapsed / 0.55;
-        this.rolloverAngle = this.rolloverDir * 1.22 * Math.sin(p * Math.PI * 0.5);
-        this.rolloverYaw = this.rolloverDir * 0.36 * p;
-        this.rolloverHop = Math.sin(p * Math.PI) * 0.95;
-      } else if (elapsed < 2.15) {
-        // Sliding on side in dirt/sparks with slight rock
-        this.rolloverAngle = this.rolloverDir * (1.18 + Math.sin(elapsed * 14) * 0.05);
-        this.rolloverYaw = this.rolloverDir * 0.36;
-        this.rolloverHop = 0.28;
+      const elapsed = 2.45 - this.rolloverTimer;
+      if (elapsed < 0.45) {
+        const p = elapsed / 0.45;
+        this.rolloverAngle = this.rolloverDir * 0.58 * Math.sin(p * Math.PI * 0.5);
+        this.rolloverYaw = this.rolloverDir * 0.30 * p;
+        this.rolloverHop = Math.sin(p * Math.PI) * 0.48;
+      } else if (elapsed < 1.80) {
+        this.rolloverAngle = this.rolloverDir * (0.54 + Math.sin(elapsed * 14) * 0.04);
+        this.rolloverYaw = this.rolloverDir * 0.30;
+        this.rolloverHop = 0.14;
       } else {
-        // Smooth recovery back upright with restored stability
-        const rec = (elapsed - 2.15) / 0.70;
+        const rec = (elapsed - 1.80) / 0.65;
         const ease = 1 - Math.min(1, rec);
-        this.rolloverAngle = this.rolloverDir * 1.18 * ease;
-        this.rolloverYaw = this.rolloverDir * 0.36 * ease;
-        this.rolloverHop = 0.28 * ease;
+        this.rolloverAngle = this.rolloverDir * 0.54 * ease;
+        this.rolloverYaw = this.rolloverDir * 0.30 * ease;
+        this.rolloverHop = 0.14 * ease;
       }
       if (this.rolloverTimer <= 0) {
         this.rolloverAngle = 0;
         this.rolloverYaw = 0;
         this.rolloverHop = 0;
         this.stability = 100;
-        this.fireTimer = 0; // Extinguish flame icon cleanly on full recovery!
+        this.fireTimer = 0;
       }
     } else if (this.stability < 100 && this.fireTimer <= 0) {
       this.stability = Math.min(100, this.stability + dt * 3.5);
@@ -206,44 +215,51 @@ export class AIRacer {
     this.brakeIntensity = THREE.MathUtils.lerp(this.brakeIntensity, aiBraking ? 1.0 : 0.0, Math.min(1, dt * 10));
     this.prevSpeed = this.speed;
 
-    // Lane selection & overtaking logic
+    // Weighted 7-Lane Spatial Cost Function with 0.35s commitment cooldown (clean multi-truck overtakes, zero pinch oscillation!)
     this.laneTimer -= dt;
     if (this.laneTimer <= 0) {
-      this.laneTimer = 2.0 + Math.random() * 3.0;
-      const roam = (Math.random() - 0.5) * 4.5;
-      this.targetLane = THREE.MathUtils.clamp(
-        stats.preferredLane + roam,
-        -(f.roadHalfWidth - 1.6),
-        f.roadHalfWidth - 1.6
-      );
-    }
+      this.laneTimer = 0.35 + Math.random() * 0.22;
+      const laneBound = f.roadHalfWidth - 1.55;
+      const totalL = this.track.totalLength;
+      let bestLane = this.targetLane;
+      let bestCost = Infinity;
 
-    // Dodge oncoming / slower Karachi traffic ahead
-    for (const tv of trafficVehicles) {
-      const aheadM = (tv.u - this.u) * this.track.totalLength;
-      if (aheadM > 3 && aheadM < 28 && Math.abs(tv.lateral - this.lateral) < tv.spec.halfW + 1.8) {
-        const dodgeDir = tv.lateral > 0 ? -1 : 1;
-        this.targetLane = THREE.MathUtils.clamp(
-          tv.lateral + dodgeDir * (tv.spec.halfW + 2.6),
-          -(f.roadHalfWidth - 1.4),
-          f.roadHalfWidth - 1.4
-        );
-        break;
-      }
-    }
+      for (let idx = 0; idx < 7; idx++) {
+        const cand = -laneBound + (idx / 6) * (laneBound * 2);
+        let cost =
+          Math.abs(cand - this.lateral) * 0.42 +
+          Math.abs(cand - stats.preferredLane) * 0.22 +
+          (Math.abs(cand) > laneBound - 0.8 ? 1.8 : 0.0);
 
-    // Check if another racer is directly ahead in our lane -> swerve to overtake!
-    for (const other of allRacers) {
-      if (other === this) continue;
-      const duAhead = (other.u - this.u) * this.track.totalLength;
-      if (duAhead > 2 && duAhead < 14 && Math.abs(other.lateral - this.lateral) < 2.6) {
-        const dodgeDir = other.lateral > 0 ? -1 : 1;
-        this.targetLane = THREE.MathUtils.clamp(
-          other.lateral + dodgeDir * 3.4,
-          -(f.roadHalfWidth - 1.5),
-          f.roadHalfWidth - 1.5
-        );
+        for (const tv of trafficVehicles) {
+          const aheadM = (tv.u - this.u) * totalL;
+          if (aheadM > -3 && aheadM < 34) {
+            const sep = Math.abs(tv.lateral - cand);
+            const clearW = tv.spec.halfW + 1.85;
+            if (sep < clearW) {
+              const urgency = 1.0 - Math.max(0, aheadM) / 34.0;
+              cost += (clearW - sep) * (16.0 + urgency * 28.0);
+            }
+          }
+        }
+
+        for (const other of allRacers) {
+          if (other === this) continue;
+          const duM = (other.u - this.u) * totalL;
+          if (duM > -5 && duM < 20) {
+            const sep = Math.abs(other.lateral - cand);
+            if (sep < 3.1) {
+              cost += (3.1 - sep) * (duM > 0 ? 11.5 : 6.0);
+            }
+          }
+        }
+
+        if (cost < bestCost) {
+          bestCost = cost;
+          bestLane = cand;
+        }
       }
+      this.targetLane = bestLane;
     }
 
     const latDiff = this.targetLane - this.lateral;
@@ -291,7 +307,7 @@ export class AIRacer {
     this.truck.root.rotateY(-steerCmd * 0.11 + this.rolloverYaw + spinYaw);
 
     const roughness = f.zone.id === 'FARMS_DIRT' ? 0.8 : f.inWater ? 0.55 : 0.25;
-    const totalRoll = THREE.MathUtils.clamp(this.bodyRoll + this.rolloverAngle, -1.25, 1.25);
+    const totalRoll = THREE.MathUtils.clamp(this.bodyRoll + this.rolloverAngle, -0.62, 0.62);
     // Exact geometric ground-clearance lift so tilting/rolling NEVER pushes wheels or side panels into the road!
     const rollLift = Math.abs(Math.sin(totalRoll)) * 1.18 + (1 - Math.cos(totalRoll)) * 0.28;
     // CRITICAL: Reset rotation.x to 0 every frame so combat pitch NEVER accumulates into a forward somersault!

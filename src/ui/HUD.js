@@ -367,7 +367,8 @@ export class HUD {
       this.inspectTruckNameEl.textContent = `🔄 360° INSPECT — ${selectedCfg.name}`;
     }
     if (this.homeTimeBtn && TIME_PRESETS[state.timeOfDay]) {
-      this.homeTimeBtn.textContent = `🌅 ${TIME_PRESETS[state.timeOfDay].label}`;
+      const ico = state.timeOfDay === 'KARACHI_NOON' ? '☀️' : state.timeOfDay === 'FAJR_DAWN' ? '🌙' : '🌅';
+      this.homeTimeBtn.textContent = `${ico} ${TIME_PRESETS[state.timeOfDay].label}`;
     }
 
     // 1. Dairy Truck Selector (both Home Screen Quick Strip AND Garage!)

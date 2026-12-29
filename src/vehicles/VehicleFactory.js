@@ -188,7 +188,14 @@ export class VehicleFactory {
           const ml = mName.toLowerCase();
 
           const isTireOrRubber = ml.includes('tire') || ml.includes('rubber') || ml.includes('mudflap');
-          const isMilkCan = ml.includes('milkcan') || ml.includes('milk_can') || ml.includes('stainless');
+          const isMilkCan =
+            ml.includes('milkcan') ||
+            ml.includes('milk_can') ||
+            ml.includes('stainless') ||
+            ml.includes('aluminum') ||
+            ml.includes('aluminium') ||
+            objL.includes('milkcan') ||
+            objL.includes('milk_can');
           const isGlass =
             (ml.includes('glass') || ml.includes('clearlens') || ml.includes('windshield')) &&
             !ml.includes('frit');
@@ -204,28 +211,22 @@ export class VehicleFactory {
               if (!m.roughnessMap) m.roughness = Math.max(m.roughness || 0.86, 0.85);
               m.metalness = 0.0;
             } else if (isMilkCan) {
-              // Smooth brushed aluminum milk cans — clamp roughness & micro-normal scale to eliminate speckled shimmer!
-              if (!m.roughnessMap) {
-                m.roughness = Math.max(m.roughness || 0.38, 0.38);
-                m.metalness = Math.min(m.metalness ?? 0.66, 0.66);
-              } else {
-                m.roughness = Math.max(m.roughness || 0.42, 0.42);
-                m.metalness = Math.min(m.metalness ?? 0.70, 0.70);
-              }
-              if (m.normalMap && m.normalScale) {
-                m.normalScale.set(
-                  Math.min(m.normalScale.x, 0.22),
-                  Math.min(m.normalScale.y, 0.22)
-                );
-              }
-              m.envMapIntensity = 0.64;
+              // Silky brushed aluminum — strip noisy micro-normal/clearcoat to prevent black-and-white specular NaN fireflies!
+              m.normalMap = null;
+              m.roughnessMap = null;
+              m.roughness = 0.44;
+              m.metalness = 0.56;
+              if ('clearcoat' in m) m.clearcoat = 0.0;
+              m.envMapIntensity = 0.52;
+              m.needsUpdate = true;
             } else if ((m.clearcoat || 0) > 0.1) {
               // AAA KHR_materials_clearcoat metallic cab paint -> rich golden-hour glints!
-              m.envMapIntensity = 1.05;
+              m.envMapIntensity = 0.95;
             } else if ((m.metalness || 0) > 0.55) {
-              m.envMapIntensity = 0.96;
+              m.roughness = Math.max(m.roughness || 0.28, 0.28);
+              m.envMapIntensity = 0.82;
             } else {
-              m.envMapIntensity = 0.74;
+              m.envMapIntensity = 0.72;
             }
           }
 

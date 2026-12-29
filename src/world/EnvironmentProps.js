@@ -1342,7 +1342,9 @@ export class EnvironmentProps {
     const poleData = [];
     for (let u = 0.02; u < 0.98; u += 0.028) {
       const f = this.track.getFrameAt(u);
-      const lat = this.track.roadHalfWidth + 3.55;
+      // Offset poles & wires cleanly 5.5m further outside the Zone 2 Flooded Canal so wires NEVER cross over the drivable canal road!
+      const extraCanalOut = u > 0.36 && u < 0.64 ? 5.6 : 0.0;
+      const lat = this.track.roadHalfWidth + 3.55 + extraCanalOut;
       const p = f.pos.clone().addScaledVector(f.right, lat);
       p.y = this.track.getTerrainY(u, lat) - 0.05;
       const yaw = Math.atan2(f.tangent.x, f.tangent.z);

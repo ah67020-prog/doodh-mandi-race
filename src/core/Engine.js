@@ -23,9 +23,9 @@ const KARACHI_FILMIC_GRADE_SHADER = {
     uSpeedBlur: { value: 0.0 },
     uVignette: { value: 0.26 },
     uWarmTint: { value: new THREE.Vector3(1.045, 1.005, 0.945) },
-    uSaturation: { value: 1.15 },
-    uContrast: { value: 1.08 },
-    uSharpen: { value: 0.22 },
+    uSaturation: { value: 1.13 },
+    uContrast: { value: 1.06 },
+    uSharpen: { value: 0.12 },
   },
   vertexShader: /* glsl */ `
     varying vec2 vUv;
@@ -63,10 +63,10 @@ const KARACHI_FILMIC_GRADE_SHADER = {
         acc += texture2D(tDiffuse, vUv - stepVec * 2.15).rgb * 0.09;
         acc += texture2D(tDiffuse, vUv - stepVec * 2.85).rgb * 0.05;
 
-        // Subtle chromatic edge punch on high-speed turbo
-        float ca = smoothstep(0.32, 0.85, dist) * uSpeedBlur * 0.0032;
-        acc.r = mix(acc.r, texture2D(tDiffuse, vUv + dir * ca).r, 0.65);
-        acc.b = mix(acc.b, texture2D(tDiffuse, vUv - dir * ca).b, 0.65);
+        // Very subtle chromatic edge hint on turbo (dialed back 60% so Zone 3 gantries/buildings never fringe!)
+        float ca = smoothstep(0.42, 0.92, dist) * uSpeedBlur * 0.0011;
+        acc.r = mix(acc.r, texture2D(tDiffuse, vUv + dir * ca).r, 0.40);
+        acc.b = mix(acc.b, texture2D(tDiffuse, vUv - dir * ca).b, 0.40);
         col = vec4(acc, 1.0);
       } else {
         col = texture2D(tDiffuse, vUv);

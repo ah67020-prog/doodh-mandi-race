@@ -168,6 +168,8 @@ let countdownTimer = 0;
 let lastCountdownStep = -1;
 let potholeCooldown = 0;
 let smokeTick = 0;
+let curbSparkTick = 0;
+let hitStopTimer = 0;
 let topSpeedKmh = 0;
 
 // Unlock procedural Web Audio on first gesture (strictly NO background music)
@@ -473,7 +475,7 @@ function rebuildMapBeacons() {
   while (mapBeaconGroup.children.length) mapBeaconGroup.remove(mapBeaconGroup.children[0]);
   mapBeacons.length = 0;
 
-  const pinGeo = new THREE.ConeGeometry(8, 22, 8);
+  const pinGeo = new THREE.ConeGeometry(4.2, 12, 8);
   pinGeo.rotateX(Math.PI);
   for (const r of allRacers) {
     const isMe = r === player;
@@ -481,7 +483,7 @@ function rebuildMapBeacons() {
       color: isMe ? 0xfde047 : new THREE.Color(r.truck.config.livery.badgeColor || '#38bdf8'),
     });
     const pin = new THREE.Mesh(pinGeo, mat);
-    pin.scale.setScalar(isMe ? 1.45 : 1.0);
+    pin.scale.setScalar(isMe ? 1.15 : 0.85);
     mapBeaconGroup.add(pin);
     mapBeacons.push({ racer: r, pin });
   }
@@ -855,13 +857,15 @@ input.on('slamRight', () => {
   }
 });
 
-function applyPlayerRealDamage(amount, dirSign, ignite, label) {
+function applyPlayerRealDamage(amount, dirSign, ignite, label, isCollision = true) {
   if (!player || !state.healthDamageEnabled) return;
   const beforeHp = player.health;
   const rawDmg = Math.max(2, Math.round(amount));
-  const wrecked = player.takeDamage(rawDmg, dirSign, ignite);
-  const actualDmg = Math.max(1, Math.round(beforeHp - player.health));
+  const wrecked = player.takeDamage(rawDmg, dirSign, ignite, isCollision);
+  const actualDmg = Math.round(beforeHp - player.health);
+  if (actualDmg <= 0 && !wrecked) return; // Absorbed cleanly by collision i-frames!
   if (wrecked) {
+    hitStopTimer = 0.045;
     const boomPos = player.worldPos.clone().add(new THREE.Vector3(0, 1.3, 0));
     damageVfx.spawnExplosion(boomPos, 1.3);
     weapons.spillFallingCans(player, 6, 1.5, false);
@@ -912,64 +916,79 @@ function resolveTruckCollisions() {
           b.u = THREE.MathUtils.clamp(b.u - uPush * uSep, 0.008, 0.996);
         }
 
-        // Per-pair cooldown (0.85s) so rubbing fenders never applies 60x damage per second!
+        // Per-pair cooldown (0.90s) so rubbing fenders never applies multi-tick damage!
         const pairKey = `${i}_${j}`;
         const lastHit = pairCollisionCooldowns.get(pairKey) || -10;
-        if (nowSec - lastHit < 0.85) continue;
+        if (nowSec - lastHit < 0.90) continue;
         pairCollisionCooldowns.set(pairKey, nowSec);
 
-        const relSpd = Math.abs(a.speed - b.speed) + Math.abs((a.lateralVel || 0) - (b.lateralVel || 0));
-        if (a.combatState && b.combatState) {
-          combatPhysics.resolveTruckCollision(a.combatState, b.combatState, Math.max(8, relSpd));
-        }
-        const contactPos = a.worldPos.clone().lerp(b.worldPos, 0.5).add(new THREE.Vector3(0, 1.15, 0));
-        damageVfx.spawnSparks(contactPos, relSpd > 6 ? 20 : 12, relSpd > 6 ? 1.15 : 0.8);
-        if (relSpd > 6.5) damageVfx.spawnDebris(contactPos, 5, 0.9);
+        // Normal relative impact velocity + 1D mass-weighted inelastic impulse (e = 0.18 -> heavy 4.8T steel grinding!)
+        const vRelLat = Math.abs((a.lateralVel || 0) - (b.lateralVel || 0));
+        const vRelLong = Math.abs((a.speed || 0) - (b.speed || 0));
+        const vRel = vRelLat + 0.35 * vRelLong;
 
-        const heavyRam = relSpd > 8.5 || (a.isBoosting && relSpd > 5) || (b.isBoosting && relSpd > 5);
-        const playerCollisionDmg = Math.min(22, 6 + relSpd * 1.15);
+        const mA = a.currentMassKg || 4400;
+        const mB = b.currentMassKg || 4400;
+        const invMassSum = 1 / mA + 1 / mB;
+        const jImp = ((1 + 0.18) * Math.max(2.4, Math.min(12.0, vRel))) / invMassSum;
+        const dvA = THREE.MathUtils.clamp(jImp / mA, 1.4, 5.2);
+        const dvB = THREE.MathUtils.clamp(jImp / mB, 1.4, 5.2);
+
+        const contactPos = a.worldPos.clone().lerp(b.worldPos, 0.5).add(new THREE.Vector3(0, 1.15, 0));
+        damageVfx.spawnSparks(contactPos, vRel > 6 ? 18 : 10, vRel > 6 ? 1.05 : 0.72);
+        if (vRel > 7.0) damageVfx.spawnDebris(contactPos, 4, 0.85);
+
+        const heavyRam = vRel > 9.5 || (a.isBoosting && vRel > 6.5) || (b.isBoosting && vRel > 6.5);
+        // Gentle fender rubs (< 3.0 m/s) produce sparks & grinding ONLY (0 HP damage!)
+        const scaledCollisionDmg = vRel < 3.0 ? 0 : Math.min(16, Math.round((vRel - 2.4) * 1.65));
+
+        if (a.combatState && b.combatState && vRel >= 3.0) {
+          combatPhysics.resolveTruckCollision(a.combatState, b.combatState, Math.min(14, vRel));
+        }
 
         if (a === player) {
-          player.applyImpulse(push * 4.4, 0.88, heavyRam ? 2.6 : 1.7);
-          if (relSpd > 2.5) {
-            weapons.spillFallingCans(player, heavyRam ? 2 : 1, 0.95, false);
-            applyPlayerRealDamage(playerCollisionDmg, push, false, `BUMPED BY ${b.truck.config.shortName}`);
+          player.applyImpulse(push * dvA, vRel < 3.0 ? 0.96 : 0.91, heavyRam ? 2.1 : 1.1);
+          if (scaledCollisionDmg > 0) {
+            if (heavyRam) weapons.spillFallingCans(player, 1, 0.9, false);
+            applyPlayerRealDamage(scaledCollisionDmg, push, false, `RUBBED ${b.truck.config.shortName}`, true);
           }
         }
         if (b === player) {
-          player.applyImpulse(-push * 4.4, 0.88, heavyRam ? 2.6 : 1.7);
-          if (relSpd > 2.5) {
-            weapons.spillFallingCans(player, heavyRam ? 2 : 1, 0.95, false);
-            applyPlayerRealDamage(playerCollisionDmg, -push, false, `BUMPED BY ${a.truck.config.shortName}`);
+          player.applyImpulse(-push * dvB, vRel < 3.0 ? 0.96 : 0.91, heavyRam ? 2.1 : 1.1);
+          if (scaledCollisionDmg > 0) {
+            if (heavyRam) weapons.spillFallingCans(player, 1, 0.9, false);
+            applyPlayerRealDamage(scaledCollisionDmg, -push, false, `RUBBED ${a.truck.config.shortName}`, true);
           }
         }
         if (a !== player) {
-          a.applyImpulse(push * (heavyRam ? 7.2 : 4.0), heavyRam ? 0.74 : 0.90, heavyRam ? 1.3 : 0.5);
-          // Protect rivals from instant start-grid pileup wrecks in the first 7 seconds
-          const aiDmg = nowSec < 7.0 ? 4 : (heavyRam ? 24 : Math.min(14, 5 + relSpd * 0.9));
-          const wrecked = a.takeDamage?.(aiDmg, push, false);
+          a.applyImpulse(push * dvA, heavyRam ? 0.80 : 0.93, heavyRam ? 1.0 : 0.35);
+          const aiDmg = nowSec < 7.0 || vRel < 3.0 ? 0 : Math.min(18, Math.round(scaledCollisionDmg * 1.15));
+          // Routine pack bumps NEVER trigger AI rollover — only heavy high-energy rams!
+          const wrecked = aiDmg > 0 ? a.takeDamage?.(aiDmg, push, false, heavyRam && vRel > 10.5) : false;
           if (wrecked) {
-            damageVfx.spawnExplosion(contactPos, 1.2);
-            weapons.spillFallingCans(a, 6, 1.5, false);
+            hitStopTimer = 0.042;
+            damageVfx.spawnExplosion(contactPos, 1.15);
+            weapons.spillFallingCans(a, 5, 1.35, false);
             audio.playExplosionCrash();
             hud.showDamagePopup(`💥 ${a.truck.config.shortName} WRECKED!`, 'wreck');
-            hud.showToast(`💥 CRASH ROLLOVER! ${a.truck.config.shortName} ON FIRE! 🔥`, 'bonus');
-          } else if (relSpd > 4.5) {
-            weapons.spillFallingCans(a, 1, 0.9, false);
+            hud.showToast(`💥 HEAVY RAM! ${a.truck.config.shortName} CRASHED! 🔥`, 'bonus');
+          } else if (heavyRam) {
+            weapons.spillFallingCans(a, 1, 0.85, false);
           }
         }
         if (b !== player) {
-          b.applyImpulse(-push * (heavyRam ? 7.2 : 4.0), heavyRam ? 0.74 : 0.90, heavyRam ? 1.3 : 0.5);
-          const aiDmg = nowSec < 7.0 ? 4 : (heavyRam ? 24 : Math.min(14, 5 + relSpd * 0.9));
-          const wrecked = b.takeDamage?.(aiDmg, -push, false);
+          b.applyImpulse(-push * dvB, heavyRam ? 0.80 : 0.93, heavyRam ? 1.0 : 0.35);
+          const aiDmg = nowSec < 7.0 || vRel < 3.0 ? 0 : Math.min(18, Math.round(scaledCollisionDmg * 1.15));
+          const wrecked = aiDmg > 0 ? b.takeDamage?.(aiDmg, -push, false, heavyRam && vRel > 10.5) : false;
           if (wrecked) {
-            damageVfx.spawnExplosion(contactPos, 1.2);
-            weapons.spillFallingCans(b, 6, 1.5, false);
+            hitStopTimer = 0.042;
+            damageVfx.spawnExplosion(contactPos, 1.15);
+            weapons.spillFallingCans(b, 5, 1.35, false);
             audio.playExplosionCrash();
             hud.showDamagePopup(`💥 ${b.truck.config.shortName} WRECKED!`, 'wreck');
-            hud.showToast(`💥 CRASH ROLLOVER! ${b.truck.config.shortName} ON FIRE! 🔥`, 'bonus');
-          } else if (relSpd > 4.5) {
-            weapons.spillFallingCans(b, 1, 0.9, false);
+            hud.showToast(`💥 HEAVY RAM! ${b.truck.config.shortName} CRASHED! 🔥`, 'bonus');
+          } else if (heavyRam) {
+            weapons.spillFallingCans(b, 1, 0.85, false);
           }
         }
         audio.playImpactCrunch(heavyRam);
@@ -1098,8 +1117,13 @@ const camDesired = new THREE.Vector3();
 function animate() {
   requestAnimationFrame(animate);
   const now = performance.now();
-  const dt = Math.min((now - lastMs) * 0.001, 0.05);
+  let dt = Math.min((now - lastMs) * 0.001, 0.05);
   lastMs = now;
+  // Micro Hit-Stop (40ms @ 0.35x dt) on heavy SLAM knockouts & AI crash wrecks for weighty combat punch!
+  if (hitStopTimer > 0) {
+    hitStopTimer = Math.max(0, hitStopTimer - dt);
+    dt *= 0.35;
+  }
 
   fpsFrames++;
   fpsAccum += dt;
@@ -1279,6 +1303,19 @@ function animate() {
             weapons.spawnExhaustSmoke(player);
           }
         }
+        // Curb-grinding scraping sparks when rubbing the yellow/black Karachi highway curb!
+        if (player.curbGrinding && player.speed > 6) {
+          curbSparkTick -= dt;
+          if (curbSparkTick <= 0) {
+            curbSparkTick = 0.08;
+            const cf = track.getFrameAt(player.u);
+            const sparkPos = player.worldPos
+              .clone()
+              .addScaledVector(cf.right, player.curbSide * 1.1)
+              .add(new THREE.Vector3(0, 0.45, 0));
+            damageVfx.spawnSparks(sparkPos, 5, 0.65);
+          }
+        }
       }
 
       for (const ai of aiRacers) {
@@ -1430,13 +1467,14 @@ function animate() {
       const frameNow = track.getFrameAt(player.u);
       audio.updateEngine(player.speedKmh, player.isBoosting, frameNow.inWater, frameNow.zone.id, player.rpm);
 
-      // Camera system: High View (Default clear road ahead!) / Front Hood / Sky View / Low Chase / 360° Orbit + Look-Back ('C' / 👁️ BACK)
+      // Camera system: High View / Front Hood / Sky View / Low Chase / 360° Orbit + Look-Back ('C' / 👁️ BACK)
       const isPortrait = window.innerWidth < window.innerHeight;
       const camMode = CAMERA_MODES[state.cameraModeIdx].id;
-      const over100 = Math.max(0, (player.speedKmh - 92) / 36);
+      // Speed-gated motion blur / chromatic aberration: 0 at normal cruise, subtle edge rush only >105 km/h or Turbo!
+      const over105 = THREE.MathUtils.clamp((player.speedKmh - 105) / 35, 0, 1);
       const speedBlurTarget =
         camMode === 'HIGH_CHASE' || camMode === 'LOW_CHASE' || camMode === 'HOOD'
-          ? Math.min(1.0, over100 * 0.72 + (player.isBoosting ? 0.52 : 0))
+          ? Math.min(1.0, over105 * 0.55 + (player.turboSpool || 0) * 0.48)
           : 0;
       engine.setSpeedBlur(speedBlurTarget);
 
@@ -1501,11 +1539,13 @@ function animate() {
         const isLow = camMode === 'LOW_CHASE';
         const fwdSpd = Math.max(0, player.speed);
         const baseFov = isLow ? (isPortrait ? 68 : 57) : (isPortrait ? 66 : 58);
+        // Dynamic Speed / Turbo / Near-Miss FOV spring (+6 deg top speed, +9 deg Turbo/Near-Miss!)
         const targetFov =
           baseFov +
-          Math.min(12, fwdSpd * 0.30) +
-          over100 * 5.5 +
-          (player.isBoosting ? 7.0 : 0);
+          Math.min(6.5, (fwdSpd / 32) * 6.5) +
+          (player.turboSpool || 0) * 8.5 +
+          (player.nearMissBurst > 0 ? 4.5 : 0) -
+          player.brakeIntensity * 3.0;
         engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, targetFov, Math.min(1, dt * 6));
         engine.camera.updateProjectionMatrix();
 
@@ -1515,12 +1555,13 @@ function animate() {
           Math.min(1, dt * 4.5)
         );
 
+        // Trauma-squared (trauma^2) silky camera shake: sharp on impact/curb scrape, zero jittery tail!
         const inDirtRough = frameNow.zone.id === 'FARMS_DIRT' || Math.abs(player.lateral) > frameNow.roadHalfWidth - 0.6;
+        const traumaSq = (player.camTrauma || 0) * (player.camTrauma || 0);
         const shakeMag =
-          (Math.abs(player.speed) / 32) * (inDirtRough ? 0.048 : 0.016) +
-          Math.min(0.12, Math.abs(player.suspensionVel || 0) * 0.020) +
-          (player.hitShakeTimer > 0 ? player.hitShakeTimer * 0.50 : 0) +
-          (player.isBoosting ? 0.035 : 0);
+          (Math.abs(player.speed) / 34) * (inDirtRough ? 0.036 : 0.012) +
+          traumaSq * 0.34 +
+          (player.turboSpool || 0) * 0.025;
         const shakeX = Math.sin(now * 0.043) * shakeMag;
         const shakeY = Math.cos(now * 0.057) * shakeMag * 0.78;
 

@@ -195,6 +195,7 @@
       width: 100%; margin-top: 12px; padding: 12px 16px; font-size: 15px; font-weight: 900;
       border-radius: 12px; letter-spacing: 0.5px;
       position: sticky; bottom: 0; z-index: 4;
+      box-shadow: 0 -10px 18px rgba(11, 17, 32, 0.96), 0 8px 26px rgba(245, 158, 11, 0.42);
     }
 
     /* =====================================================================
@@ -396,24 +397,25 @@
     @media (pointer: coarse), (max-width: 960px) {
       .touch-pad { display: flex; }
       .controls-hint, .standings, .combat-dock, #btn-race-map { display: none !important; }
-      .top-bar { flex-wrap: wrap; row-gap: 5px; }
-      .top-bar > .card { padding: 4px 7px; }
-      .top-bar > .card button { padding: 4px 6px; font-size: 10px; }
-      #hud-fps { font-size: 9px !important; }
+      .top-bar { flex-wrap: wrap; row-gap: 4px; column-gap: 5px; }
+      .top-bar > .card { padding: 4px 6px; }
+      .top-bar > .card button { padding: 3px 5px; font-size: 9.5px; white-space: nowrap; }
+      #top-right-btns { flex-wrap: nowrap !important; gap: 2px !important; }
+      #hud-fps { font-size: 8.5px !important; white-space: nowrap; }
       .pills-wrap { order: 3; flex: 1 0 100%; max-width: 100%; gap: 3px; }
       .zone-pill { height: 14px; }
       .pill-lbl { font-size: 8px; }
       #view-switch-bar { width: 100%; justify-content: center; gap: 3px !important; padding: 0 2px; }
       #view-switch-bar button { font-size: 9px !important; padding: 3px 5px !important; flex: 0 1 auto; }
-      .rank-big { font-size: 18px; }
+      .rank-big { font-size: 17px; }
       .speedo {
-        bottom: auto; top: calc(144px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: auto;
-        min-width: 86px; padding: 4px 7px; text-align: left;
+        bottom: auto; top: calc(166px + var(--safe-t)); left: calc(8px + var(--safe-l)); right: auto;
+        min-width: 84px; padding: 4px 7px; text-align: left;
       }
-      .health-wrap { min-width: 104px; margin-top: 3px; }
+      .health-wrap { min-width: 100px; margin-top: 3px; }
       .kmh { font-size: 18px; }
-      .minimap-wrap { top: calc(144px + var(--safe-t)); right: calc(8px + var(--safe-r)); padding: 4px; }
-      .toast { top: calc(188px + var(--safe-t)); font-size: 11px; padding: 5px 12px; }
+      .minimap-wrap { top: calc(166px + var(--safe-t)); right: calc(8px + var(--safe-r)); padding: 4px; }
+      .toast { top: calc(204px + var(--safe-t)); font-size: 11px; padding: 5px 12px; }
       #hud-minimap { width: 58px; height: 74px; }
       .touch-row { gap: 5px; }
       .touch-btn.mini-btn { width: 46px; height: 42px; border-radius: 12px; }
@@ -673,7 +675,7 @@
       </div>
 
       <div class="card" style="padding:5px 8px;">
-        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:3px;">
+        <div id="top-right-btns" style="display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:3px;">
           <span style="font-weight:800; color:#fbbf24; font-size:10px;" id="hud-fps">60 FPS</span>
           <button id="btn-cam-cycle" style="background:#1e3a8a; border-color:#60a5fa; padding:4px 7px; font-size:11px;" title="Switch Camera [V]">📷 Chase</button>
           <button id="btn-race-map" style="background:#065f46; border-color:#34d399; padding:4px 7px; font-size:11px;" title="3D Map View [M]">🗺️ Map</button>
