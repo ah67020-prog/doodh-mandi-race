@@ -14,6 +14,7 @@ import { createBakedTruckAnimator } from './vehicles/threejs_truck_physics.js';
 import { PRIMARY_WEAPONS } from './combat/WeaponConfig.js';
 import { PickupManager } from './combat/PickupManager.js';
 import { WeaponManager } from './combat/WeaponManager.js';
+import { KarachiTruckCombatPhysics } from './physics/KarachiTruckCombatPhysics.js';
 import { DustParticles } from './vfx/DustParticles.js';
 import { DamageEffects } from './vfx/DamageEffects.js';
 import { PlanarWater } from './vfx/PlanarWater.js';
@@ -45,6 +46,30 @@ engine.scene.add(damageVfx.group);
 
 const weapons = new WeaponManager(engine, track, audio, damageVfx);
 engine.scene.add(weapons.group);
+
+const combatPhysics = new KarachiTruckCombatPhysics(engine.scene, {
+  gravity: -22.0,
+  groundY: 0.0,
+  onCanSpilled: () => audio.playCanClang(0.75),
+  onCannonHit: (victimState, ownerId) => {
+    const victim = allRacers.find((r) => r.combatState === victimState);
+    if (!victim) return;
+    victim.spinoutTimer = Math.max(victim.spinoutTimer || 0, 1.5);
+    victim.applyImpulse((Math.random() < 0.5 ? -1 : 1) * 5.2, 0.72, 1.8);
+    if (victim !== player && victim.takeDamage) {
+      const wrecked = victim.takeDamage(18, Math.random() < 0.5 ? -1 : 1, false);
+      if (wrecked) {
+        damageVfx.spawnExplosion(victim.worldPos.clone().add(new THREE.Vector3(0, 1.3, 0)), 1.15);
+        audio.playExplosionCrash();
+        hud.showToast(`💥 MILK CANNON WRECKED ${victim.truck.config.shortName}!`, 'bonus');
+      } else if (ownerId === 'player') {
+        player.rage = Math.min(100, (player.rage || 0) + 12);
+        hud.showToast(`🥛 ROOF MILK CANNON HIT ${victim.truck.config.shortName}!`, 'bonus');
+      }
+    }
+    audio.playImpactCrunch(false);
+  },
+});
 
 const dustParticles = new DustParticles(520, 160);
 engine.scene.add(dustParticles.mesh);
@@ -446,6 +471,15 @@ function spawnGrid() {
   engine.scene.add(playerTruck.root);
   player = new PlayerController(playerTruck, track, input);
   player.healthDamageEnabled = state.healthDamageEnabled;
+  player.combatState = combatPhysics.attachToTruck(playerTruck.root, 'player', {
+    bodyPivot: playerTruck.bodyPivot,
+    isFlippedZ: playerTruck.isFlippedZ,
+    mountTurret: true,
+    mountBullbar: true,
+    mountSpillBarrel: true,
+    manageWheels: false,
+    applyBodyTransform: false,
+  });
 
   const gridSlots = [
     { u: 0.024, lane: -3.2 },
@@ -460,7 +494,17 @@ function spawnGrid() {
     const slot = gridSlots[idx % gridSlots.length];
     const aiTruck = factory.createTruck(cfg, { showNameplate: true, useLod: true }); // Rivals use fast AAA LOD!
     engine.scene.add(aiTruck.root);
-    aiRacers.push(new AIRacer(aiTruck, track, slot.u, slot.lane));
+    const ai = new AIRacer(aiTruck, track, slot.u, slot.lane);
+    ai.combatState = combatPhysics.attachToTruck(aiTruck.root, cfg.id, {
+      bodyPivot: aiTruck.bodyPivot,
+      isFlippedZ: aiTruck.isFlippedZ,
+      mountTurret: true,
+      mountBullbar: false,
+      mountSpillBarrel: true,
+      manageWheels: false,
+      applyBodyTransform: false,
+    });
+    aiRacers.push(ai);
   });
 
   allRacers = [player, ...aiRacers];
@@ -627,6 +671,23 @@ function startRaceCountdown() {
   hud.setScreen('COUNTDOWN');
   hud.finishBanner.style.display = 'none';
   pairCollisionCooldowns.clear();
+  combatPhysics.reset();
+  for (const r of allRacers) {
+    if (r.combatState) {
+      r.combatState.rollAngle = 0;
+      r.combatState.rollVel = 0;
+      r.combatState.pitchAngle = 0;
+      r.combatState.pitchVel = 0;
+      r.combatState.heaveY = 0;
+      r.combatState.heaveVel = 0;
+      r.combatState.isRolledOver = false;
+      r.combatState.rolloverTimer = 0;
+      r.combatState.slipTimer = 0;
+      r.combatState.slamCooldown = 0;
+      r.combatState.damage = 0;
+      r.combatState.cansRemaining = 24;
+    }
+  }
   resetRaceEntities();
   envProps.resetCattleCrossings();
   pickups.setMode(state.mode, state.healthDamageEnabled);
@@ -642,14 +703,43 @@ function triggerPrimaryFire() {
   const cd = player.overdriveTimer > 0 ? 0.09 : PRIMARY_WEAPONS[wId].cooldown;
   if (player.primaryCooldown > 0) return;
   player.primaryCooldown = cd;
+
+  // Fire physical Roof Milk-Cannon shot from Anchor_RoofTurret auto-aiming at nearest rival ahead!
+  if (player.combatState) {
+    const target = weapons.findTargetAhead(player, allRacers, 85);
+    const aimDir = player.tangent.clone();
+    if (target) {
+      const origin = player.worldPos.clone().add(new THREE.Vector3(0, 2.7, 0));
+      aimDir.copy(target.worldPos).add(new THREE.Vector3(0, 1.4, 0)).sub(origin).normalize();
+    }
+    combatPhysics.fireRoofCannon(player.combatState, aimDir);
+  }
   weapons.firePrimary(player, wId, allRacers, true, (m, k) => hud.showToast(m, k));
 }
 
 function triggerSpecialUse() {
-  if (!player || state.screen !== 'RACING' || state.mode === 'CLEAN' || !player.heldSpecial) return;
-  const sid = player.heldSpecial.id;
-  player.heldSpecial = null;
-  weapons.useSpecial(player, sid, allRacers, (m, k) => hud.showToast(m, k));
+  if (!player || state.screen !== 'RACING' || state.mode === 'CLEAN') return;
+
+  // If holding a collected crate special, fire it AND drop dynamic milk cans when appropriate;
+  // otherwise ⚡ SPEC always drops a 3-can dynamic Milk Trap behind your truck from Anchor_Tailgate!
+  if (player.heldSpecial) {
+    const sid = player.heldSpecial.id;
+    player.heldSpecial = null;
+    if (sid === 'CAN_AVALANCHE' && player.combatState) {
+      for (let k = -1; k <= 1; k++) {
+        combatPhysics.spawnFallingMilkCan(player.combatState, player.speed, k * 2.2);
+      }
+    }
+    weapons.useSpecial(player, sid, allRacers, (m, k) => hud.showToast(m, k));
+    return;
+  }
+
+  if (player.combatState && player.combatState.cansRemaining > 0) {
+    for (let k = -1; k <= 1; k++) {
+      combatPhysics.spawnFallingMilkCan(player.combatState, player.speed, k * 2.0);
+    }
+    hud.showToast(`🥛 DROPPED 3-CAN MILK SLICK TRAP! (${player.combatState.cansRemaining} cans left)`, 'bonus');
+  }
 }
 
 function triggerHorn() {
@@ -679,14 +769,23 @@ input.on('special', triggerSpecialUse);
 input.on('horn', triggerHorn);
 input.on('slamLeft', () => {
   if (player && state.screen === 'RACING' && player.slamCooldown <= 0) {
-    player.slamCooldown = 1.6;
+    player.slamCooldown = 1.45;
+    if (player.combatState) {
+      const impX = combatPhysics.triggerSideSlam(player.combatState, -1);
+      if (impX) player.lateralVel += impX * 0.45;
+    }
     weapons.performSideSlam(player, -1, aiRacers, (m, k) => hud.showToast(m, k));
   }
 });
 input.on('slamRight', () => {
   if (player && state.screen === 'RACING' && player.slamCooldown <= 0) {
-    player.slamCooldown = 1.6;
-    weapons.performSideSlam(player, 1, aiRacers, (m, k) => hud.showToast(m, k));
+    player.slamCooldown = 1.45;
+    const slamDir = input.steer < -0.2 ? -1 : 1;
+    if (player.combatState) {
+      const impX = combatPhysics.triggerSideSlam(player.combatState, slamDir);
+      if (impX) player.lateralVel += impX * 0.45;
+    }
+    weapons.performSideSlam(player, slamDir, aiRacers, (m, k) => hud.showToast(m, k));
   }
 });
 
@@ -754,6 +853,9 @@ function resolveTruckCollisions() {
         pairCollisionCooldowns.set(pairKey, nowSec);
 
         const relSpd = Math.abs(a.speed - b.speed) + Math.abs((a.lateralVel || 0) - (b.lateralVel || 0));
+        if (a.combatState && b.combatState) {
+          combatPhysics.resolveTruckCollision(a.combatState, b.combatState, Math.max(8, relSpd));
+        }
         const contactPos = a.worldPos.clone().lerp(b.worldPos, 0.5).add(new THREE.Vector3(0, 1.15, 0));
         damageVfx.spawnSparks(contactPos, relSpd > 6 ? 20 : 12, relSpd > 6 ? 1.15 : 0.8);
         if (relSpd > 6.5) damageVfx.spawnDebris(contactPos, 5, 0.9);
@@ -864,7 +966,14 @@ function updateAICombat() {
 }
 
 async function init() {
-  await Promise.all([sketchfab.loadAll(), factory.preload(COMPETITORS), weapons.init()]);
+  const [, , , canGltf, weaponsGltf] = await Promise.all([
+    sketchfab.loadAll(),
+    factory.preload(COMPETITORS),
+    weapons.init(),
+    engine.loadGLB('/assets/models/combat/milk_can_dynamic.glb').catch(() => null),
+    engine.loadGLB('/assets/models/combat/truck_combat_weapons.glb').catch(() => null),
+  ]);
+  combatPhysics.registerCombatAssets(canGltf, weaponsGltf);
   await Promise.all([envProps.populate(sketchfab), traffic.init(sketchfab)]);
   console.info(
     `[SKETCHFAB_LOADED] count=${sketchfab.loadedFiles.length} failed=${sketchfab.failedFiles.length}`
@@ -1131,6 +1240,53 @@ function animate() {
         );
         checkPotholeHits(dt);
         resolveTruckCollisions();
+
+        // Update KarachiTruckCombatPhysics (top-heavy Mazda roll/pitch, NOS flames, lid-popping cans, milk puddles & roof shots!)
+        const allCombatStates = [];
+        const pFrame = track.getFrameAt(player.u);
+        if (player.combatState) {
+          const pAccel = player.brakeIntensity > 0.2 ? -player.brakeIntensity : (input.throttle ? 1 : 0);
+          const pBump = pFrame.zone.id === 'FARMS_DIRT' ? Math.sin(player.u * 1400) * 0.35 : 0;
+          combatPhysics.updateTruckDynamics(player.combatState, dt, {
+            speed: player.speed,
+            steer: player.steerSmooth || 0,
+            accel: pAccel,
+            nos: player.isBoosting,
+            roadBump: pBump,
+          });
+          // Sync puddle fishtail slip & dynamic roll shock into player's bodyPivot!
+          if (player.combatState.slipTimer > 0 && player.spinoutTimer < 0.35) {
+            player.spinoutTimer = Math.max(player.spinoutTimer, player.combatState.slipTimer * 0.7);
+            hud.showToast('🥛 SLIPPED ON SPILLED MILK PUDDLE!', 'hit');
+          }
+          if (player.truck.bodyPivot && player.rolloverTimer <= 0) {
+            player.truck.bodyPivot.rotation.z += player.combatState.rollAngle * 0.45;
+            player.truck.bodyPivot.rotation.x += player.combatState.pitchAngle * 0.45;
+          }
+          allCombatStates.push(player.combatState);
+        }
+
+        for (const ai of aiRacers) {
+          if (!ai.combatState) continue;
+          const aiSteer = THREE.MathUtils.clamp((ai.targetLane - ai.lateral) * 0.35, -1, 1);
+          combatPhysics.updateTruckDynamics(ai.combatState, dt, {
+            speed: ai.speed,
+            steer: aiSteer,
+            accel: ai.brakeIntensity > 0.3 ? -0.8 : 0.65,
+            nos: ai.speed > 28,
+            roadBump: 0,
+          });
+          if (ai.combatState.slipTimer > 0) {
+            ai.spinoutTimer = Math.max(ai.spinoutTimer, ai.combatState.slipTimer * 0.8);
+          }
+          if (ai.truck.bodyPivot && ai.rolloverTimer <= 0) {
+            ai.truck.bodyPivot.rotation.z += ai.combatState.rollAngle * 0.55;
+            ai.truck.bodyPivot.rotation.x += ai.combatState.pitchAngle * 0.4;
+          }
+          allCombatStates.push(ai.combatState);
+        }
+
+        combatPhysics.updateWorldFX(dt, allCombatStates);
       }
 
       damageVfx.update(dt, engine.camera, allRacers);
