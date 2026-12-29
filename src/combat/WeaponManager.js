@@ -8,10 +8,11 @@ import { PRIMARY_WEAPONS } from './WeaponConfig.js';
  * - Zero overhead in CLEAN mode (except realistic falling cans on crashes!).
  */
 export class WeaponManager {
-  constructor(engine, track, audio) {
+  constructor(engine, track, audio, damageVfx = null) {
     this.engine = engine;
     this.track = track;
     this.audio = audio;
+    this.damageVfx = damageVfx;
     this.group = new THREE.Group();
     this.group.name = 'CombatAndFallingCans';
 
@@ -496,11 +497,21 @@ export class WeaponManager {
       const longM = Math.abs(ai.u - player.u) * totalL;
       const latDist = ai.lateral - player.lateral;
       if (longM < 6.0 && Math.abs(latDist) < 3.6 && Math.sign(latDist) === dirSign) {
-        ai.applyImpulse(dirSign * 9.5, 0.70, 1.5);
-        this.spillFallingCans(ai, 3, 1.25, false);
+        ai.applyImpulse(dirSign * 9.5, 0.68, 1.8);
+        const wrecked = ai.takeDamage?.(42, dirSign, false);
+        const hitPos = ai.worldPos.clone().add(new THREE.Vector3(0, 1.2, 0));
+        this.damageVfx?.spawnSparks(hitPos, 24, 1.25);
+        this.damageVfx?.spawnDebris(hitPos, 7, 1.0);
+        this.spillFallingCans(ai, wrecked ? 6 : 3, wrecked ? 1.5 : 1.25, false);
         player.rage = Math.min(100, (player.rage || 0) + 22);
-        this.audio.playImpactCrunch(true);
-        onEvent(`HELPER DOLCHI SLAM ON ${ai.truck.config.shortName}!`, 'bonus');
+        if (wrecked) {
+          this.damageVfx?.spawnExplosion(hitPos, 1.15);
+          this.audio.playExplosionCrash();
+          onEvent(`💥 SLAM ROLLOVER! ${ai.truck.config.shortName} ON FIRE! 🔥`, 'bonus');
+        } else {
+          this.audio.playImpactCrunch(true);
+          onEvent(`HELPER DOLCHI SLAM ON ${ai.truck.config.shortName}!`, 'bonus');
+        }
       }
     }
   }
@@ -562,18 +573,33 @@ export class WeaponManager {
       if (c.isHazard) {
         for (const r of allRacers) {
           if (r === c.owner) continue;
-          if (c.pos.distanceTo(r.worldPos) < 2.65) {
+          if (c.pos.distanceTo(r.worldPos) < 2.85) {
             c.active = false;
             c.mesh.visible = false;
-            const kick = (Math.random() < 0.5 ? -1 : 1) * 5.8;
-            r.applyImpulse(kick, 0.65, 2.8);
-            this.spillFallingCans(r, 2, 1.0, false);
-            this.audio.playImpactCrunch(false);
-            if (c.owner === player) {
-              player.rage = Math.min(100, (player.rage || 0) + 18);
-              onEvent(`MILK CAN SMASHED ${r.truck.config.shortName}!`, 'bonus');
-            } else if (r === player) {
-              onEvent('HIT BY FLYING MILK CAN!', 'hit');
+            const kickSign = Math.random() < 0.5 ? -1 : 1;
+            const hitPos = r.worldPos.clone().add(new THREE.Vector3(0, 1.4, 0));
+            r.applyImpulse(kickSign * 6.4, 0.62, 3.0);
+            const wrecked = r.takeDamage ? r.takeDamage(PRIMARY_WEAPONS.MILK_CAN_TOSS.damage, kickSign, false) : false;
+            this.damageVfx?.spawnSparks(hitPos, 22, 1.2);
+            this.damageVfx?.spawnDebris(hitPos, 6, 1.0);
+            this.spillFallingCans(r, wrecked ? 6 : 2, wrecked ? 1.5 : 1.05, false);
+            if (wrecked) {
+              this.damageVfx?.spawnExplosion(hitPos, 1.15);
+              this.audio.playExplosionCrash();
+              if (c.owner === player) {
+                player.rage = Math.min(100, (player.rage || 0) + 28);
+                onEvent(`💥 WRECKED! ${r.truck.config.shortName} ROLLED OVER & ON FIRE! 🔥`, 'bonus');
+              } else if (r === player) {
+                onEvent('🔥 HEAVY CAN HIT! ENGINE ON FIRE!', 'hit');
+              }
+            } else {
+              this.audio.playImpactCrunch(false);
+              if (c.owner === player) {
+                player.rage = Math.min(100, (player.rage || 0) + 18);
+                onEvent(`🥛 DIRECT HIT! ${r.truck.config.shortName} (${Math.round(r.stability)}% HP)`, 'bonus');
+              } else if (r === player) {
+                onEvent('HIT BY FLYING MILK CAN!', 'hit');
+              }
             }
             break;
           }
@@ -632,32 +658,51 @@ export class WeaponManager {
       let hit = false;
       for (const r of allRacers) {
         if (r === p.owner) continue;
-        if (Math.abs(r.u - p.u) * totalL < 3.4 && Math.abs(r.lateral - p.lateral) < 1.8) {
+        if (Math.abs(r.u - p.u) * totalL < 3.6 && Math.abs(r.lateral - p.lateral) < 1.95) {
           hit = true;
-          r.stability = Math.max(0, (r.stability ?? 100) - (p.damage || 15));
+          const kickSign = r.lateral >= (p.owner?.lateral || 0) ? 1 : -1;
+          const hitPos = r.worldPos.clone().add(new THREE.Vector3(0, 1.4, 0));
+          const isFireHit = p.type === 'PATAKHA_ROCKET' || p.type === 'SCATTERGUN' || (r.stability ?? 100) < 42;
+          const wrecked = r.takeDamage
+            ? r.takeDamage(p.damage || 18, kickSign, isFireHit)
+            : false;
+
+          this.damageVfx?.spawnSparks(hitPos, p.type === 'TWIN_GUNS' ? 12 : 24, p.type === 'PATAKHA_ROCKET' ? 1.5 : 1.1);
+
           if (p.type === 'KUTTRA') {
             r.flatTireTimer = 3.0;
-            r.applyImpulse((Math.random() - 0.5) * 5.0, 0.65, 2.2);
-            if (r === player) onEvent('TIRE BLOWN BY KUTTRA BLADE!', 'hit');
-            else if (p.owner === player) onEvent(`PUNCTURED ${r.truck.config.shortName}'S TIRE!`, 'bonus');
+            r.applyImpulse(kickSign * 5.2, 0.65, 2.2);
+            this.damageVfx?.spawnDebris(hitPos, 6, 1.0);
+            if (wrecked) {
+              this.damageVfx?.spawnExplosion(hitPos, 1.1);
+              this.audio.playExplosionCrash();
+              if (p.owner === player) onEvent(`💥 KUTTRA ROLLOVER! ${r.truck.config.shortName} ON FIRE! 🔥`, 'bonus');
+            } else {
+              if (r === player) onEvent('TIRE BLOWN BY KUTTRA BLADE!', 'hit');
+              else if (p.owner === player) onEvent(`⚙️ PUNCTURED ${r.truck.config.shortName}'S TIRE!`, 'bonus');
+            }
           } else if (p.type === 'PATAKHA_ROCKET') {
-            r.applyImpulse((Math.random() - 0.5) * 8.5, 0.52, 4.5);
-            this.spillFallingCans(r, 4, 1.4, false);
-            this.audio.playImpactCrunch(true);
-            if (p.owner === player) onEvent(`PATAKHA BLASTED ${r.truck.config.shortName}!`, 'bonus');
+            r.applyImpulse(kickSign * 9.0, 0.48, 4.6);
+            if (r.triggerRollover) r.triggerRollover(kickSign);
+            this.spillFallingCans(r, 6, 1.6, false);
+            this.damageVfx?.spawnExplosion(hitPos, 1.35);
+            this.audio.playExplosionCrash();
+            if (p.owner === player) onEvent(`🚀 PATAKHA BLAST! ${r.truck.config.shortName} ROLLED OVER! 🔥`, 'bonus');
+            else if (r === player) onEvent('🚀 BLASTED BY PATAKHA ROCKET!', 'hit');
           } else if (p.type === 'MILK_JET') {
-            r.applyImpulse((r.lateral >= p.owner.lateral ? 1 : -1) * 4.5, 0.88, 1.0);
+            r.applyImpulse(kickSign * 4.8, 0.86, 1.1);
           } else {
-            r.applyImpulse((Math.random() - 0.5) * 3.0, 0.86, 1.2);
-            if (r.stability <= 0) {
-              r.stability = 100;
-              if (r.stallTimer !== undefined) r.stallTimer = 2.0;
-              if (r.slowTimer !== undefined) r.slowTimer = 2.2;
-              this.spillFallingCans(r, 3, 1.1, false);
-              if (p.owner === player) onEvent(`OVERHEATED ${r.truck.config.shortName}!`, 'bonus');
+            r.applyImpulse(kickSign * 3.4, 0.84, 1.4);
+            this.damageVfx?.spawnDebris(hitPos, 4, 0.85);
+            if (wrecked) {
+              this.spillFallingCans(r, 6, 1.5, false);
+              this.damageVfx?.spawnExplosion(hitPos, 1.2);
+              this.audio.playExplosionCrash();
+              if (p.owner === player) onEvent(`🔥 ${r.truck.config.shortName} ON FIRE & ROLLED OVER! 💥`, 'bonus');
+              else if (r === player) onEvent('🔥 ENGINE OVERHEATED & ON FIRE!', 'hit');
             }
           }
-          if (p.owner === player) player.rage = Math.min(100, (player.rage || 0) + 8);
+          if (p.owner === player) player.rage = Math.min(100, (player.rage || 0) + 10);
           break;
         }
       }
@@ -682,11 +727,15 @@ export class WeaponManager {
         h.mesh.scale.set(s, s, 1);
         if (h.life <= 0 && !h.exploded) {
           h.exploded = true;
-          this.audio.playImpactCrunch(true);
+          this.damageVfx?.spawnExplosion(h.mesh.position, 1.35);
+          this.audio.playExplosionCrash();
           for (const r of allRacers) {
-            if (Math.abs(r.u - h.u) * totalL < 5.0 && Math.abs(r.lateral - h.lateral) < 3.6) {
-              r.applyImpulse((Math.random() - 0.5) * 9.0, 0.55, 4.6);
-              this.spillFallingCans(r, 3, 1.4, false);
+            if (Math.abs(r.u - h.u) * totalL < 5.5 && Math.abs(r.lateral - h.lateral) < 3.8) {
+              const kickSign = r.lateral >= h.lateral ? 1 : -1;
+              r.applyImpulse(kickSign * 9.5, 0.50, 4.8);
+              if (r.triggerRollover) r.triggerRollover(kickSign);
+              else r.takeDamage?.(50, kickSign, true);
+              this.spillFallingCans(r, 5, 1.5, false);
             }
           }
         }

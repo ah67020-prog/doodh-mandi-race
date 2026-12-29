@@ -57,6 +57,7 @@ export class HUD {
     this.fxWiperEl = document.getElementById('fx-wiper');
     this.fxSmokeEl = document.getElementById('fx-smoke');
     this.fxElecEl = document.getElementById('fx-electric');
+    this.fxHitEl = document.getElementById('fx-hit');
     this.showcaseBannerEl = document.getElementById('showcase-banner');
     this.showcaseStepEl = document.getElementById('showcase-step');
     this.showcaseTextEl = document.getElementById('showcase-text');
@@ -467,6 +468,10 @@ export class HUD {
       player.smokeBlindTimer > 0 ? String(Math.min(0.88, player.smokeBlindTimer * 0.5)) : '0';
     this.fxElecEl.style.opacity =
       player.electricTimer > 0 ? String(0.35 + Math.abs(Math.sin(raceElapsed * 28)) * 0.5) : '0';
+    if (this.fxHitEl) {
+      this.fxHitEl.style.opacity =
+        player.hitShakeTimer > 0 ? String(Math.min(0.85, player.hitShakeTimer * 2.1)) : '0';
+    }
 
     if (player.finished && this.finishBanner.style.display !== 'block') {
       this.finishBanner.style.display = 'block';

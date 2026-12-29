@@ -22,6 +22,13 @@ export class AIRacer {
     this.slowTimer = 0;
     this.flatTireTimer = 0;
     this.spinoutTimer = 0;
+    this.fireTimer = 0;
+    this.rolloverTimer = 0;
+    this.rolloverDir = 1;
+    this.rolloverAngle = 0;
+    this.rolloverYaw = 0;
+    this.rolloverHop = 0;
+    this.hitFlashTimer = 0;
     this.heldSpecial = null;
     this.attackCooldown = 3.0 + Math.random() * 3.5;
     this.finished = false;
@@ -32,6 +39,7 @@ export class AIRacer {
     this.brakeIntensity = 0;
     this.rattlePhase = Math.random() * 10;
     this.worldPos = new THREE.Vector3();
+    this.tangent = new THREE.Vector3(0, 0, -1);
     this.reset();
   }
 
@@ -45,11 +53,67 @@ export class AIRacer {
     this.slowTimer = 0;
     this.flatTireTimer = 0;
     this.spinoutTimer = 0;
+    this.fireTimer = 0;
+    this.rolloverTimer = 0;
+    this.rolloverAngle = 0;
+    this.rolloverYaw = 0;
+    this.rolloverHop = 0;
+    this.hitFlashTimer = 0;
     this.heldSpecial = null;
     this.attackCooldown = 3.0 + Math.random() * 3.5;
     this.finished = false;
     this.finishTime = 0;
+    this.updateNameplate();
     this.syncVisuals(0);
+  }
+
+  /** Triggers a real physical rollover crash + fire wreck when hit hard or stability hits 0! */
+  triggerRollover(dirSign = 1) {
+    if (this.rolloverTimer > 0.3) return;
+    this.rolloverTimer = 2.85;
+    this.rolloverDir = dirSign >= 0 ? 1 : -1;
+    this.fireTimer = Math.max(this.fireTimer, 5.2);
+    this.slowTimer = Math.max(this.slowTimer, 3.0);
+    this.lateralVel += this.rolloverDir * 7.5;
+    this.speed *= 0.42;
+    this.stability = 0;
+    for (const lid of this.truck.lids) {
+      lid.userData.popVel = 2.8 + Math.random() * 2.2;
+    }
+    this.updateNameplate();
+  }
+
+  takeDamage(amount, dirSign = 1, ignite = false) {
+    if (this.rolloverTimer > 0) return false;
+    this.stability = Math.max(0, this.stability - amount);
+    this.hitFlashTimer = 0.25;
+    if (ignite || this.stability < 32) {
+      this.fireTimer = Math.max(this.fireTimer, ignite ? 4.5 : 3.2);
+    }
+    let wrecked = false;
+    if (this.stability <= 0) {
+      this.triggerRollover(dirSign);
+      wrecked = true;
+    } else {
+      this.updateNameplate();
+    }
+    return wrecked;
+  }
+
+  updateNameplate() {
+    const np = this.truck?.nameplate;
+    if (!np || !np.userData?.redraw) return;
+    const hpInt = Math.round(this.stability);
+    let st = '';
+    if (this.rolloverTimer > 0) st = '💥 ROLLOVER!';
+    else if (this.fireTimer > 0) st = '🔥';
+    else if (this.flatTireTimer > 0) st = '🛞';
+    else if (this.slowTimer > 0.6) st = '⚡';
+    const key = `${hpInt}|${st}`;
+    if (np.userData.lastKey !== key) {
+      np.userData.lastKey = key;
+      np.userData.redraw(hpInt, st);
+    }
   }
 
   applyImpulse(lateralKick, speedMult = 0.68, slowSec = 1.2) {
@@ -73,7 +137,43 @@ export class AIRacer {
     if (this.slowTimer > 0) this.slowTimer = Math.max(0, this.slowTimer - dt);
     if (this.flatTireTimer > 0) this.flatTireTimer = Math.max(0, this.flatTireTimer - dt);
     if (this.spinoutTimer > 0) this.spinoutTimer = Math.max(0, this.spinoutTimer - dt);
+    if (this.fireTimer > 0) this.fireTimer = Math.max(0, this.fireTimer - dt);
+    if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
+
+    // Physical Rollover Animation State (rolls 95 deg -> slides -> smoothly rights back onto wheels!)
+    if (this.rolloverTimer > 0) {
+      this.rolloverTimer = Math.max(0, this.rolloverTimer - dt);
+      const elapsed = 2.85 - this.rolloverTimer;
+      if (elapsed < 0.55) {
+        // Violent flip up onto side + airborne hop!
+        const p = elapsed / 0.55;
+        this.rolloverAngle = this.rolloverDir * (Math.PI * 0.54) * Math.sin(p * Math.PI * 0.5);
+        this.rolloverYaw = this.rolloverDir * 0.42 * p;
+        this.rolloverHop = Math.sin(p * Math.PI) * 1.15;
+      } else if (elapsed < 2.15) {
+        // Sliding on side in dirt/sparks with slight rock
+        this.rolloverAngle = this.rolloverDir * (Math.PI * 0.52 + Math.sin(elapsed * 14) * 0.06);
+        this.rolloverYaw = this.rolloverDir * 0.42;
+        this.rolloverHop = 0.55;
+      } else {
+        // Smooth recovery back upright with restored stability
+        const rec = (elapsed - 2.15) / 0.70;
+        const ease = 1 - Math.min(1, rec);
+        this.rolloverAngle = this.rolloverDir * (Math.PI * 0.52) * ease;
+        this.rolloverYaw = this.rolloverDir * 0.42 * ease;
+        this.rolloverHop = 0.55 * ease;
+      }
+      if (this.rolloverTimer <= 0) {
+        this.rolloverAngle = 0;
+        this.rolloverYaw = 0;
+        this.rolloverHop = 0;
+        this.stability = 100;
+      }
+    } else if (this.stability < 100 && this.fireTimer <= 0) {
+      this.stability = Math.min(100, this.stability + dt * 3.5);
+    }
+    this.updateNameplate();
 
     // Gentle competitive rubber-banding so all Karachi dairies battle closely
     const gap = this.u - playerU; // >0 means AI ahead of player
@@ -83,7 +183,8 @@ export class AIRacer {
 
     let targetSpeed = (stats.topSpeedKmh / 3.6) * rubberMult;
     if (f.inWater) targetSpeed *= 0.87;
-    if (this.slowTimer > 0 || this.flatTireTimer > 0) targetSpeed *= 0.60;
+    if (this.rolloverTimer > 0) targetSpeed = 2.5;
+    else if (this.slowTimer > 0 || this.flatTireTimer > 0) targetSpeed *= 0.56;
     if (this.finished) targetSpeed *= 0.5;
 
     const prevSpd = this.speed;
@@ -163,16 +264,18 @@ export class AIRacer {
   syncVisuals(dt, steerCmd = 0) {
     const f = this.track.getFrameAt(this.u);
     this.worldPos.copy(f.pos).addScaledVector(f.right, this.lateral);
+    this.tangent.copy(f.tangent);
 
     this.truck.root.position.set(this.worldPos.x, this.worldPos.y + 0.04, this.worldPos.z);
     const lookTarget = this.worldPos.clone().add(f.tangent);
     const m = new THREE.Matrix4().lookAt(this.worldPos, lookTarget, f.normal);
     this.truck.root.quaternion.setFromRotationMatrix(m);
-    this.truck.root.rotateY(-steerCmd * 0.11);
+    const spinYaw = this.spinoutTimer > 0 ? Math.sin(this.spinoutTimer * 12) * 0.65 : 0;
+    this.truck.root.rotateY(-steerCmd * 0.11 + this.rolloverYaw + spinYaw);
 
     const roughness = f.zone.id === 'FARMS_DIRT' ? 0.8 : f.inWater ? 0.55 : 0.25;
-    this.truck.bodyPivot.rotation.z = this.bodyRoll;
-    this.truck.bodyPivot.position.y = Math.sin(this.rattlePhase * 1.6) * 0.015 * roughness;
+    this.truck.bodyPivot.rotation.z = this.bodyRoll + this.rolloverAngle;
+    this.truck.bodyPivot.position.y = Math.sin(this.rattlePhase * 1.6) * 0.015 * roughness + this.rolloverHop;
 
     const { fl, fr, rl, rr } = this.truck.wheels;
     const pivots = this.truck.steerPivots || {};

@@ -196,4 +196,61 @@ export class AudioManager {
     src.start(t);
     src.stop(t + 0.42);
   }
+
+  /** Heavy fiery rollover / blast boom + scraping metal crash (natural mechanical SFX only). */
+  playExplosionCrash() {
+    if (!this.ctx || !this._noiseBuf || this.muted) return;
+    const t = this.ctx.currentTime;
+
+    // Low bass thump
+    const osc = this.ctx.createOscillator();
+    const og = this.ctx.createGain();
+    osc.type = 'sine';
+    osc.frequency.setValueAtTime(115, t);
+    osc.frequency.exponentialRampToValueAtTime(28, t + 0.55);
+    og.gain.setValueAtTime(0.32, t);
+    og.gain.exponentialRampToValueAtTime(0.001, t + 0.60);
+    osc.connect(og);
+    og.connect(this.ctx.destination);
+    osc.start(t);
+    osc.stop(t + 0.62);
+
+    // Roaring fiery blast & metallic crunch
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noiseBuf;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'lowpass';
+    f.frequency.setValueAtTime(920, t);
+    f.frequency.exponentialRampToValueAtTime(180, t + 0.68);
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.28, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.72);
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(t);
+    src.stop(t + 0.74);
+
+    this.playCanClang(1.3);
+  }
+
+  /** High-pitched pneumatic diesel brake hiss / tire scrub on hard braking. */
+  playBrakeScreech() {
+    if (!this.ctx || !this._noiseBuf || this.muted) return;
+    const t = this.ctx.currentTime;
+    const src = this.ctx.createBufferSource();
+    src.buffer = this._noiseBuf;
+    const f = this.ctx.createBiquadFilter();
+    f.type = 'bandpass';
+    f.frequency.value = 1650;
+    f.Q.value = 3.5;
+    const g = this.ctx.createGain();
+    g.gain.setValueAtTime(0.045, t);
+    g.gain.exponentialRampToValueAtTime(0.001, t + 0.14);
+    src.connect(f);
+    f.connect(g);
+    g.connect(this.ctx.destination);
+    src.start(t);
+    src.stop(t + 0.15);
+  }
 }

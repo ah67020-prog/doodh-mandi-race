@@ -15,6 +15,7 @@ import { PRIMARY_WEAPONS } from './combat/WeaponConfig.js';
 import { PickupManager } from './combat/PickupManager.js';
 import { WeaponManager } from './combat/WeaponManager.js';
 import { DustParticles } from './vfx/DustParticles.js';
+import { DamageEffects } from './vfx/DamageEffects.js';
 import { PlanarWater } from './vfx/PlanarWater.js';
 import { TireTracks } from './vfx/TireTracks.js';
 import { VisualStack, TIME_PRESETS } from './vfx/VisualStack.js';
@@ -39,7 +40,10 @@ const sketchfab = new SketchfabLoader(engine);
 const pickups = new PickupManager(track);
 engine.scene.add(pickups.group);
 
-const weapons = new WeaponManager(engine, track, audio);
+const damageVfx = new DamageEffects();
+engine.scene.add(damageVfx.group);
+
+const weapons = new WeaponManager(engine, track, audio, damageVfx);
 engine.scene.add(weapons.group);
 
 const dustParticles = new DustParticles(520, 160);
@@ -75,7 +79,7 @@ const state = {
   preset: isMobileViewport ? 'MEDIUM' : 'HIGH',
   layers: visualStack.layers,
   cameraModeIdx: 0,
-  autoGas: isMobileViewport, // Mobile starts with easy Auto-Gas ON (one-tap toggleable!)
+  autoGas: false, // Manual GAS pedal by default so GAS / BRAKE / TURBO feel real (1-tap Auto-Gas toggle in HUD!)
 };
 input.setAutoGas(state.autoGas);
 
@@ -125,9 +129,12 @@ let topSpeedKmh = 0;
 window.addEventListener('pointerdown', () => audio.unlock(), { once: true });
 window.addEventListener('keydown', () => audio.unlock(), { once: true });
 
-// Mobile ergonomic touch bindings + Desktop Look-Back hold button
-input.bindTouchButton(document.getElementById('t-left'), 'left');
-input.bindTouchButton(document.getElementById('t-right'), 'right');
+// Mobile ergonomic touch bindings (thumb-slide steer zone + big GAS/BRAKE/TURBO/FIRE) + Desktop Look-Back
+input.bindSteerZone(
+  document.getElementById('t-steer-zone'),
+  document.getElementById('t-left'),
+  document.getElementById('t-right')
+);
 input.bindTouchButton(document.getElementById('t-gas'), 'throttle');
 input.bindTouchButton(document.getElementById('t-brake'), 'brake');
 input.bindTouchButton(document.getElementById('t-boost'), 'boost');
@@ -445,6 +452,7 @@ function resetRaceEntities() {
   aiRacers.forEach((ai) => ai.reset());
   traffic.reset();
   weapons.reset();
+  damageVfx.reset();
   pickups.reset();
   tireTracks.reset();
 }
@@ -601,26 +609,48 @@ function resolveTruckCollisions() {
       const latDist = a.lateral - b.lateral;
       if (longDist < 5.3 && Math.abs(latDist) < 2.35) {
         const push = latDist >= 0 ? 1 : -1;
-        a.lateral += push * 0.16;
-        b.lateral -= push * 0.16;
-        const relSpd = Math.abs(a.speed - b.speed);
+        a.lateral += push * 0.22;
+        b.lateral -= push * 0.22;
+        const relSpd = Math.abs(a.speed - b.speed) + Math.abs((a.lateralVel || 0) - (b.lateralVel || 0));
+        const contactPos = a.worldPos.clone().lerp(b.worldPos, 0.5).add(new THREE.Vector3(0, 1.15, 0));
+        damageVfx.spawnSparks(contactPos, relSpd > 6 ? 24 : 14, relSpd > 6 ? 1.25 : 0.85);
+        if (relSpd > 6.5) damageVfx.spawnDebris(contactPos, 5, 0.9);
+
+        const heavyRam = relSpd > 7.5 || a.isBoosting || b.isBoosting;
         if (a === player) {
-          player.applyImpulse(push * 4.2, 0.88, 1.8);
+          player.applyImpulse(push * 4.5, 0.88, heavyRam ? 2.6 : 1.8);
           if (relSpd > 3.5) weapons.spillFallingCans(player, 1, 0.9, false);
         }
         if (b === player) {
-          player.applyImpulse(-push * 4.2, 0.88, 1.8);
+          player.applyImpulse(-push * 4.5, 0.88, heavyRam ? 2.6 : 1.8);
           if (relSpd > 3.5) weapons.spillFallingCans(player, 1, 0.9, false);
         }
         if (a !== player) {
-          a.applyImpulse(push * 3.8, 0.90, 0.5);
-          if (relSpd > 3.5) weapons.spillFallingCans(a, 1, 0.9, false);
+          a.applyImpulse(push * (heavyRam ? 7.8 : 4.2), heavyRam ? 0.72 : 0.88, heavyRam ? 1.4 : 0.6);
+          const wrecked = a.takeDamage?.(heavyRam ? 36 : 14, push, heavyRam);
+          if (wrecked) {
+            damageVfx.spawnExplosion(contactPos, 1.15);
+            weapons.spillFallingCans(a, 5, 1.4, false);
+            audio.playExplosionCrash();
+            hud.showToast(`💥 CRASH ROLLOVER! ${a.truck.config.shortName} ON FIRE! 🔥`, 'bonus');
+          } else if (relSpd > 3.5) {
+            weapons.spillFallingCans(a, 1, 0.9, false);
+          }
         }
         if (b !== player) {
-          b.applyImpulse(-push * 3.8, 0.90, 0.5);
-          if (relSpd > 3.5) weapons.spillFallingCans(b, 1, 0.9, false);
+          b.applyImpulse(-push * (heavyRam ? 7.8 : 4.2), heavyRam ? 0.72 : 0.88, heavyRam ? 1.4 : 0.6);
+          const wrecked = b.takeDamage?.(heavyRam ? 36 : 14, -push, heavyRam);
+          if (wrecked) {
+            damageVfx.spawnExplosion(contactPos, 1.15);
+            weapons.spillFallingCans(b, 5, 1.4, false);
+            audio.playExplosionCrash();
+            hud.showToast(`💥 CRASH ROLLOVER! ${b.truck.config.shortName} ON FIRE! 🔥`, 'bonus');
+          } else if (relSpd > 3.5) {
+            weapons.spillFallingCans(b, 1, 0.9, false);
+          }
         }
-        audio.playImpactCrunch(false);
+        if (!heavyRam) audio.playImpactCrunch(false);
+        else audio.playImpactCrunch(true);
       }
     }
   }
@@ -832,10 +862,12 @@ function animate() {
       topSpeedKmh = Math.max(topSpeedKmh, player.speedKmh);
 
       if (racing) {
+        // Holding FIRE auto-repeats ANY primary weapon smoothly (great for mobile 1-thumb play!)
         if (input.firing || player.overdriveTimer > 0) {
-          if (state.primaryWeapon === 'TWIN_GUNS' || state.primaryWeapon === 'MILK_JET' || player.overdriveTimer > 0) {
-            triggerPrimaryFire();
-          }
+          triggerPrimaryFire();
+        }
+        if (input.brake && player.speed > 10 && Math.random() < dt * 7) {
+          audio.playBrakeScreech();
         }
         if (player.isBoosting) {
           smokeTick -= dt;
@@ -854,9 +886,15 @@ function animate() {
         const trafficEvents = traffic.update(dt, player, aiRacers);
         if (trafficEvents.playerHit) {
           const heavy = trafficEvents.playerHit.heavy;
+          const hitPos = player.worldPos.clone().addScaledVector(player.tangent, 2.2).add(new THREE.Vector3(0, 1.1, 0));
+          damageVfx.spawnSparks(hitPos, heavy ? 28 : 18, heavy ? 1.35 : 1.0);
+          damageVfx.spawnDebris(hitPos, heavy ? 10 : 5, heavy ? 1.2 : 0.9);
+          if (heavy) damageVfx.spawnExplosion(hitPos, 0.85);
+          player.takeDamage(heavy ? 28 : 14, Math.random() < 0.5 ? -1 : 1, heavy);
           weapons.spillFallingCans(player, heavy ? 4 : 2, heavy ? 1.35 : 1.0, false);
-          audio.playImpactCrunch(heavy);
-          hud.showToast(`CRASH: ${trafficEvents.playerHit.label}! Milk Cans Spilled!`, 'hit');
+          if (heavy) audio.playExplosionCrash();
+          else audio.playImpactCrunch(false);
+          hud.showToast(`💥 CRASH: ${trafficEvents.playerHit.label}! Milk Cans Spilled!`, 'hit');
         } else if (trafficEvents.nearMiss) {
           player.rage = Math.min(100, player.rage + 16);
           hud.showToast(`NEAR MISS (${trafficEvents.nearMiss.label}) +TURBO & +RAGE!`, 'bonus');
@@ -873,6 +911,7 @@ function animate() {
         resolveTruckCollisions();
       }
 
+      damageVfx.update(dt, engine.camera, allRacers);
       dustParticles.update(dt, player, aiRacers, track);
       tireTracks.update(dt, player, allRacers);
       planarWater.update(dt, player.worldPos, engine.scene.fog);
@@ -964,7 +1003,8 @@ function animate() {
         const shakeMag =
           (player.speed / 32) * (inDirtRough ? 0.06 : 0.02) +
           Math.min(0.14, Math.abs(player.suspensionVel || 0) * 0.022) +
-          (player.isBoosting ? 0.03 : 0);
+          (player.hitShakeTimer > 0 ? player.hitShakeTimer * 0.55 : 0) +
+          (player.isBoosting ? 0.035 : 0);
         const shakeX = Math.sin(now * 0.043) * shakeMag;
         const shakeY = Math.cos(now * 0.057) * shakeMag * 0.78;
 

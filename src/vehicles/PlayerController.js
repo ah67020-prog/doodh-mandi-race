@@ -18,7 +18,9 @@ export class PlayerController {
     this.headingOffset = 0.0;  // visual yaw drift angle
     this.boostCharge = 100.0;  // 0..100 diesel turbo tank
     this.isBoosting = false;
-    this.stability = 100.0;    // 0..100 (used by Phase 5 & 5.5)
+    this.stability = 100.0;    // 0..100 vehicle health/armor
+    this.fireTimer = 0.0;
+    this.hitShakeTimer = 0.0;
     this.stallTimer = 0.0;
     this.flatTireTimer = 0.0;
     this.spinoutTimer = 0.0;
@@ -59,6 +61,8 @@ export class PlayerController {
     this.headingOffset = 0.0;
     this.boostCharge = 100.0;
     this.stability = 100.0;
+    this.fireTimer = 0.0;
+    this.hitShakeTimer = 0.0;
     this.stallTimer = 0.0;
     this.flatTireTimer = 0.0;
     this.spinoutTimer = 0.0;
@@ -95,7 +99,24 @@ export class PlayerController {
     this.lateralVel += lateralKick;
     this.speed *= speedMult;
     this.suspensionVel += verticalJolt;
+    this.hitShakeTimer = Math.max(this.hitShakeTimer, Math.min(0.45, verticalJolt * 0.1));
     this.popLids(verticalJolt * 0.65);
+  }
+
+  takeDamage(amount, dirSign = 1, ignite = false) {
+    this.stability = Math.max(0, this.stability - amount);
+    this.hitShakeTimer = Math.max(this.hitShakeTimer, 0.35);
+    if (ignite || this.stability < 30) {
+      this.fireTimer = Math.max(this.fireTimer, 3.2);
+    }
+    if (this.stability <= 0) {
+      this.stability = 100;
+      this.stallTimer = 1.4;
+      this.rollVel += dirSign * 4.8;
+      this.suspensionVel += 3.8;
+      return true;
+    }
+    return false;
   }
 
   popLids(intensity = 1.8) {
@@ -137,6 +158,9 @@ export class PlayerController {
     }
 
     if (this.stallTimer > 0) this.stallTimer = Math.max(0, this.stallTimer - dt);
+    if (this.fireTimer > 0) this.fireTimer = Math.max(0, this.fireTimer - dt);
+    if (this.hitShakeTimer > 0) this.hitShakeTimer = Math.max(0, this.hitShakeTimer - dt);
+    if (this.stability < 100 && this.fireTimer <= 0) this.stability = Math.min(100, this.stability + dt * 4.5);
     if (this.flatTireTimer > 0) this.flatTireTimer = Math.max(0, this.flatTireTimer - dt);
     if (this.spinoutTimer > 0) this.spinoutTimer = Math.max(0, this.spinoutTimer - dt);
     if (this.dahiTimer > 0) this.dahiTimer = Math.max(0, this.dahiTimer - dt);
@@ -151,8 +175,10 @@ export class PlayerController {
       this.overdriveTimer = 6.0;
     }
 
-    const throttle = raceActive && !this.finished && this.stallTimer <= 0 ? this.input.throttle : 0;
     const brake = raceActive ? this.input.brake : 0;
+    const rawBoost = Boolean(raceActive && !this.finished && this.input.boost && this.boostCharge > 4 && brake === 0 && this.stallTimer <= 0);
+    // Pressing TURBO (NOS) works seamlessly even with 1 thumb on mobile (auto-applies full throttle)!
+    const throttle = raceActive && !this.finished && this.stallTimer <= 0 && brake === 0 ? (this.input.throttle || rawBoost ? 1 : 0) : 0;
     let steer = raceActive && !this.finished ? this.input.steer : 0;
     if (this.flatTireTimer > 0) {
       steer += Math.sin(raceElapsedSec * 14) * 0.48;
@@ -163,36 +189,41 @@ export class PlayerController {
       grip *= 0.45;
     }
 
-    // Diesel Turbo Boost
-    this.isBoosting = Boolean(raceActive && !this.finished && this.input.boost && this.boostCharge > 5 && throttle > 0);
+    // Diesel Turbo Boost (Works standalone on mobile TURBO button!)
+    this.isBoosting = rawBoost;
     if (this.isBoosting) {
-      this.boostCharge = Math.max(0, this.boostCharge - 34 * dt);
+      this.boostCharge = Math.max(0, this.boostCharge - 28 * dt);
     } else {
-      this.boostCharge = Math.min(100, this.boostCharge + 10 * dt);
+      this.boostCharge = Math.min(100, this.boostCharge + 14 * dt);
     }
 
     const maxMs =
       baseMaxMs *
-      (this.isBoosting ? 1.24 : 1.0) *
+      (this.isBoosting ? 1.28 : 1.0) *
       (f.inWater ? 0.88 : 1.0) *
       (this.flatTireTimer > 0 ? 0.64 : 1.0);
-    const accelForce = stats.accel * (this.isBoosting ? 1.45 : 1.0);
+    const accelForce = stats.accel * (this.isBoosting ? 1.62 : 1.18);
 
-    // Diesel low-end torque curve
+    // Responsive Diesel low-end torque launch curve
     if (throttle > 0) {
-      const torqueScale = Math.max(0.28, 1.0 - (this.speed / maxMs) * 0.68);
+      const torqueScale = Math.max(0.32, 1.12 - (Math.max(0, this.speed) / maxMs) * 0.72);
       this.speed += accelForce * torqueScale * dt;
     }
+    // Progressive Brakes + Smooth Reverse when stopped!
     if (brake > 0) {
-      this.speed -= 28.0 * dt;
+      if (this.speed > 0.5) {
+        this.speed = Math.max(0, this.speed - 34.0 * dt);
+      } else {
+        this.speed = Math.max(-7.5, this.speed - 12.0 * dt);
+      }
     }
 
-    // Natural aerodynamic + surface rolling resistance
-    this.speed -= this.speed * drag * dt;
+    // Natural aerodynamic + surface rolling resistance (coasts smoothly when off gas)
+    this.speed -= this.speed * (throttle === 0 && brake === 0 ? drag * 1.45 : drag) * dt;
     if (this.speed > maxMs) {
       this.speed = THREE.MathUtils.lerp(this.speed, maxMs, dt * 3.5);
     }
-    this.speed = THREE.MathUtils.clamp(this.speed, -6, maxMs * 1.15);
+    this.speed = THREE.MathUtils.clamp(this.speed, -7.5, maxMs * 1.18);
 
     // Dynamic brake-light intensity (manual braking, hard curve scrub, or pothole/impact decel)
     const decelRate = (this.prevSpeed - this.speed) / Math.max(dt, 0.008);

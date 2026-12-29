@@ -185,6 +185,53 @@ export class Input {
     el.addEventListener('lostpointercapture', up);
   }
 
+  /** Smooth mobile steering zone: allows sliding one thumb seamlessly between ◀ and ▶ without lifting! */
+  bindSteerZone(zoneEl, leftEl, rightEl) {
+    if (!zoneEl || !leftEl || !rightEl) return;
+    let activePid = null;
+
+    const applyX = (clientX) => {
+      const rect = zoneEl.getBoundingClientRect();
+      const mid = rect.left + rect.width * 0.5;
+      const isLeft = clientX < mid;
+      this.touch.left = isLeft;
+      this.touch.right = !isLeft;
+      leftEl.classList.toggle('pressed', isLeft);
+      rightEl.classList.toggle('pressed', !isLeft);
+    };
+
+    zoneEl.addEventListener('pointerdown', (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      activePid = e.pointerId;
+      try {
+        zoneEl.setPointerCapture?.(e.pointerId);
+      } catch (_) {}
+      applyX(e.clientX);
+    });
+
+    zoneEl.addEventListener('pointermove', (e) => {
+      if (e.pointerId !== activePid) return;
+      e.preventDefault();
+      e.stopPropagation();
+      applyX(e.clientX);
+    });
+
+    const release = (e) => {
+      if (e.pointerId !== activePid) return;
+      e.preventDefault();
+      e.stopPropagation();
+      activePid = null;
+      this.touch.left = false;
+      this.touch.right = false;
+      leftEl.classList.remove('pressed');
+      rightEl.classList.remove('pressed');
+    };
+    zoneEl.addEventListener('pointerup', release);
+    zoneEl.addEventListener('pointercancel', release);
+    zoneEl.addEventListener('lostpointercapture', release);
+  }
+
   setAutoGas(enabled) {
     this.autoGas = Boolean(enabled);
   }

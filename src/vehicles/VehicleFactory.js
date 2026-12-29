@@ -72,30 +72,52 @@ export class VehicleFactory {
   makeNameplateSprite(label, badgeColor) {
     const c = document.createElement('canvas');
     c.width = 320;
-    c.height = 72;
+    c.height = 92;
     const ctx = c.getContext('2d');
-
-    ctx.fillStyle = 'rgba(15, 23, 42, 0.84)';
-    ctx.beginPath();
-    ctx.roundRect(6, 6, 308, 60, 14);
-    ctx.fill();
-
-    ctx.strokeStyle = badgeColor;
-    ctx.lineWidth = 4;
-    ctx.stroke();
-
-    ctx.fillStyle = '#ffffff';
-    ctx.font = '800 26px system-ui, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(label, 160, 36);
-
     const tex = new THREE.CanvasTexture(c);
     tex.colorSpace = THREE.SRGBColorSpace;
+
+    const redraw = (hp = 100, statusText = '') => {
+      ctx.clearRect(0, 0, 320, 92);
+      ctx.fillStyle = 'rgba(11, 17, 32, 0.86)';
+      ctx.beginPath();
+      ctx.roundRect(6, 6, 308, 80, 14);
+      ctx.fill();
+
+      ctx.strokeStyle = hp <= 30 ? '#ef4444' : badgeColor;
+      ctx.lineWidth = 4;
+      ctx.stroke();
+
+      ctx.fillStyle = '#ffffff';
+      ctx.font = '800 23px system-ui, sans-serif';
+      ctx.textAlign = 'center';
+      ctx.textBaseline = 'middle';
+      ctx.fillText(statusText ? `${label} ${statusText}` : label, 160, 34);
+
+      // Live Stability / Armor Health Bar
+      const bx = 26, by = 58, bw = 268, bh = 14;
+      ctx.fillStyle = 'rgba(30, 41, 59, 0.95)';
+      ctx.beginPath();
+      ctx.roundRect(bx, by, bw, bh, 7);
+      ctx.fill();
+
+      const frac = Math.max(0, Math.min(1, hp / 100));
+      ctx.fillStyle = frac > 0.55 ? '#22c55e' : frac > 0.28 ? '#f59e0b' : '#ef4444';
+      if (frac > 0.01) {
+        ctx.beginPath();
+        ctx.roundRect(bx + 2, by + 2, Math.max(8, (bw - 4) * frac), bh - 4, 5);
+        ctx.fill();
+      }
+      tex.needsUpdate = true;
+    };
+
+    redraw(100, '');
     const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true });
     const sprite = new THREE.Sprite(mat);
-    sprite.scale.set(3.2, 0.72, 1);
-    sprite.position.set(0, 3.65, 0);
+    sprite.scale.set(3.4, 0.96, 1);
+    sprite.position.set(0, 3.75, 0);
+    sprite.userData.redraw = redraw;
+    sprite.userData.lastKey = '100|';
     return sprite;
   }
 
