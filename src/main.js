@@ -84,10 +84,11 @@ const visualStack = new VisualStack(engine, track, dustParticles, planarWater, t
 const factory = new VehicleFactory(engine);
 
 const CAMERA_MODES = [
-  { id: 'CHASE', label: 'Chase' },
+  { id: 'HIGH_CHASE', label: 'High View' },
+  { id: 'HOOD', label: 'Front Hood' },
+  { id: 'SKY', label: 'Sky View' },
+  { id: 'LOW_CHASE', label: 'Low Chase' },
   { id: 'ORBIT', label: '360°' },
-  { id: 'HOOD', label: 'Hood' },
-  { id: 'AERIAL', label: 'MapCam' },
 ];
 
 const isMobileViewport = window.matchMedia('(pointer: coarse), (max-width: 860px)').matches;
@@ -252,6 +253,7 @@ const hud = new HUD({
   onInspectPreset: (angleId) => applyInspectPreset(angleId),
   onMapZonePreset: (zoneId) => applyMapZonePreset(zoneId),
   onCycleCamera: () => cycleRaceCamera(),
+  onSelectCamera: (camId) => selectRaceCamera(camId),
   onToggleAutoGas: () => {
     state.autoGas = !state.autoGas;
     input.setAutoGas(state.autoGas);
@@ -360,12 +362,30 @@ function applyMapZonePreset(zoneId) {
   }
 }
 
+function selectRaceCamera(camId) {
+  const idx = CAMERA_MODES.findIndex((m) => m.id === camId);
+  if (idx < 0) return;
+  state.cameraModeIdx = idx;
+  const cm = CAMERA_MODES[state.cameraModeIdx];
+  hud.updateCameraLabel(cm.label, cm.id);
+  hud.showToast(`🎥 VIEW: ${cm.label}${cm.id === 'ORBIT' ? ' (Drag screen to spin around truck!)' : ''}`, 'bonus');
+}
+
 function cycleRaceCamera() {
   state.cameraModeIdx = (state.cameraModeIdx + 1) % CAMERA_MODES.length;
   const cm = CAMERA_MODES[state.cameraModeIdx];
-  hud.updateCameraLabel(cm.label);
-  hud.showToast(`CAMERA: ${cm.label}${cm.id === 'ORBIT' ? ' (Drag screen to spin around truck!)' : ''}`, 'bonus');
+  hud.updateCameraLabel(cm.label, cm.id);
+  hud.showToast(`🎥 VIEW: ${cm.label}${cm.id === 'ORBIT' ? ' (Drag screen to spin around truck!)' : ''} [V]`, 'bonus');
 }
+
+// Instant 1-5 keyboard shortcuts for switching driving views mid-race!
+window.addEventListener('keydown', (e) => {
+  if (state.screen !== 'RACING' && state.screen !== 'COUNTDOWN') return;
+  if (e.key >= '1' && e.key <= '5') {
+    const idx = parseInt(e.key, 10) - 1;
+    if (CAMERA_MODES[idx]) selectRaceCamera(CAMERA_MODES[idx].id);
+  }
+});
 
 function toggleShowcaseReel() {
   const started = visualStack.toggleShowcaseMode();
@@ -666,7 +686,7 @@ function startRaceCountdown() {
   lastCountdownStep = 4;
   state.screen = 'COUNTDOWN';
   state.cameraModeIdx = 0;
-  hud.updateCameraLabel(CAMERA_MODES[0].label);
+  hud.updateCameraLabel(CAMERA_MODES[0].label, CAMERA_MODES[0].id);
 
   hud.setScreen('COUNTDOWN');
   hud.finishBanner.style.display = 'none';
@@ -1298,12 +1318,12 @@ function animate() {
       const frameNow = track.getFrameAt(player.u);
       audio.updateEngine(player.speedKmh, player.isBoosting, frameNow.inWater, frameNow.zone.id, player.rpm);
 
-      // Camera system: Chase / 360° Live Orbit / Hood / Aerial MapCam + Instant Look-Back ('C' or 👁️ BACK button!)
+      // Camera system: High View (Default clear road ahead!) / Front Hood / Sky View / Low Chase / 360° Orbit + Look-Back ('C' / 👁️ BACK)
       const isPortrait = window.innerWidth < window.innerHeight;
       const camMode = CAMERA_MODES[state.cameraModeIdx].id;
       const over100 = Math.max(0, (player.speedKmh - 92) / 36);
       const speedBlurTarget =
-        camMode === 'CHASE' || camMode === 'HOOD'
+        camMode === 'HIGH_CHASE' || camMode === 'LOW_CHASE' || camMode === 'HOOD'
           ? Math.min(1.0, over100 * 0.72 + (player.isBoosting ? 0.52 : 0))
           : 0;
       engine.setSpeedBlur(speedBlurTarget);
@@ -1316,16 +1336,16 @@ function animate() {
         engine.camera.updateProjectionMatrix();
         camDesired
           .copy(player.worldPos)
-          .addScaledVector(player.tangent, 6.2)
-          .add(new THREE.Vector3(0, 3.15, 0));
+          .addScaledVector(player.tangent, 6.4)
+          .add(new THREE.Vector3(0, 3.6, 0));
         engine.camera.position.copy(camDesired);
-        camTarget.copy(player.worldPos).addScaledVector(player.tangent, -18).add(new THREE.Vector3(0, 1.85, 0));
+        camTarget.copy(player.worldPos).addScaledVector(player.tangent, -20).add(new THREE.Vector3(0, 1.9, 0));
         engine.camera.lookAt(camTarget);
       } else if (camMode === 'ORBIT') {
         // Live 360° Orbit Camera while driving — drag anywhere to inspect your truck from every side!
         raceOrbit.yaw += orb.yaw;
         raceOrbit.pitch = THREE.MathUtils.clamp(raceOrbit.pitch + orb.pitch, 0.08, 1.25);
-        raceOrbit.dist = THREE.MathUtils.clamp(raceOrbit.dist + orb.zoom * 0.4, 4.2, 16.0);
+        raceOrbit.dist = THREE.MathUtils.clamp(raceOrbit.dist + orb.zoom * 0.4, 4.2, 18.0);
         const cosP = Math.cos(raceOrbit.pitch);
         const sinP = Math.sin(raceOrbit.pitch);
         const truckHeading = Math.atan2(player.tangent.x, player.tangent.z);
@@ -1334,61 +1354,72 @@ function animate() {
         engine.camera.updateProjectionMatrix();
         camDesired.set(
           player.worldPos.x + Math.sin(worldYaw) * cosP * raceOrbit.dist,
-          player.worldPos.y + 1.45 + sinP * raceOrbit.dist,
+          player.worldPos.y + 1.65 + sinP * raceOrbit.dist,
           player.worldPos.z + Math.cos(worldYaw) * cosP * raceOrbit.dist
         );
         engine.camera.position.lerp(camDesired, Math.min(1, dt * 10));
-        engine.camera.lookAt(player.worldPos.x, player.worldPos.y + 1.45, player.worldPos.z);
+        engine.camera.lookAt(player.worldPos.x, player.worldPos.y + 1.65, player.worldPos.z);
       } else if (camMode === 'HOOD') {
-        // High-speed Hood / Cab Windshield POV
-        engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, isPortrait ? 72 : 66, Math.min(1, dt * 8));
+        // 100% Unobstructed Front Windshield / Bumper-Hood POV (pure road ahead, zero roof/cage blocking!)
+        const fwdSpd = Math.max(0, player.speed);
+        const hoodFov = (isPortrait ? 74 : 68) + Math.min(10, fwdSpd * 0.25) + (player.isBoosting ? 6.0 : 0);
+        engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, hoodFov, Math.min(1, dt * 8));
         engine.camera.updateProjectionMatrix();
         camDesired
           .copy(player.worldPos)
-          .addScaledVector(player.tangent, 0.65)
-          .add(new THREE.Vector3(0, 2.38 + (player.suspensionY || 0) * 0.5, 0));
+          .addScaledVector(player.tangent, 2.35)
+          .add(new THREE.Vector3(0, 2.12 + (player.suspensionY || 0) * 0.4, 0));
         engine.camera.position.copy(camDesired);
-        camTarget.copy(player.worldPos).addScaledVector(player.tangent, 24).add(new THREE.Vector3(0, 1.9, 0));
+        camTarget.copy(player.worldPos).addScaledVector(player.tangent, 42).add(new THREE.Vector3(0, 1.55, 0));
         engine.camera.lookAt(camTarget);
-      } else if (camMode === 'AERIAL') {
-        // High 3D Map Chase Camera — see the winding track, traffic, and rivals ahead & behind!
-        engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, 54, Math.min(1, dt * 5));
+      } else if (camMode === 'SKY') {
+        // High Tilted Arcade Sky View — crystal-clear visibility of curves, traffic, cattle & rivals way ahead!
+        engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, isPortrait ? 62 : 56, Math.min(1, dt * 5));
         engine.camera.updateProjectionMatrix();
         camDesired
           .copy(player.worldPos)
-          .addScaledVector(player.tangent, -34)
-          .add(new THREE.Vector3(0, 46, 0));
-        engine.camera.position.lerp(camDesired, Math.min(1, dt * 5));
-        camTarget.copy(player.worldPos).addScaledVector(player.tangent, 22);
+          .addScaledVector(player.tangent, isPortrait ? -21 : -17.5)
+          .add(new THREE.Vector3(0, isPortrait ? 18.5 : 14.5, 0));
+        engine.camera.position.lerp(camDesired, Math.min(1, dt * 6.5));
+        camTarget.copy(player.worldPos).addScaledVector(player.tangent, 26).add(new THREE.Vector3(0, 1.2, 0));
         engine.camera.lookAt(camTarget);
       } else {
-        // Default: Dynamic AAA Arcade Rally Chase Camera (FOV rush + turbo pull-back + subtle corner banking!)
+        // HIGH_CHASE (Default — sits cleanly ABOVE the 2.8m gold cage so road ahead is 100% visible!)
+        // or LOW_CHASE (Tight dramatic rally chase behind the milk cans)
+        const isLow = camMode === 'LOW_CHASE';
         const fwdSpd = Math.max(0, player.speed);
+        const baseFov = isLow ? (isPortrait ? 68 : 57) : (isPortrait ? 66 : 58);
         const targetFov =
-          (isPortrait ? 68 : 57) +
-          Math.min(12, fwdSpd * 0.32) +
-          over100 * 6.0 +
-          (player.isBoosting ? 7.5 : 0);
+          baseFov +
+          Math.min(12, fwdSpd * 0.30) +
+          over100 * 5.5 +
+          (player.isBoosting ? 7.0 : 0);
         engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, targetFov, Math.min(1, dt * 6));
         engine.camera.updateProjectionMatrix();
 
         camYawLag = THREE.MathUtils.lerp(
           camYawLag,
-          (player.lateralVel || 0) * 0.16 + (player.headingOffset || 0) * 2.2,
-          Math.min(1, dt * 4.2)
+          (player.lateralVel || 0) * 0.14 + (player.headingOffset || 0) * 1.9,
+          Math.min(1, dt * 4.5)
         );
 
         const inDirtRough = frameNow.zone.id === 'FARMS_DIRT' || Math.abs(player.lateral) > frameNow.roadHalfWidth - 0.6;
         const shakeMag =
-          (Math.abs(player.speed) / 32) * (inDirtRough ? 0.055 : 0.018) +
-          Math.min(0.14, Math.abs(player.suspensionVel || 0) * 0.022) +
-          (player.hitShakeTimer > 0 ? player.hitShakeTimer * 0.55 : 0) +
-          (player.isBoosting ? 0.04 : 0);
+          (Math.abs(player.speed) / 32) * (inDirtRough ? 0.048 : 0.016) +
+          Math.min(0.12, Math.abs(player.suspensionVel || 0) * 0.020) +
+          (player.hitShakeTimer > 0 ? player.hitShakeTimer * 0.50 : 0) +
+          (player.isBoosting ? 0.035 : 0);
         const shakeX = Math.sin(now * 0.043) * shakeMag;
         const shakeY = Math.cos(now * 0.057) * shakeMag * 0.78;
 
-        const backDist = (isPortrait ? 9.2 : 7.85) + (player.isBoosting ? 0.55 : 0);
-        const camH = isPortrait ? 3.55 : 3.02;
+        const backDist =
+          (isLow ? (isPortrait ? 9.2 : 8.0) : (isPortrait ? 11.4 : 9.8)) +
+          (player.isBoosting ? 0.6 : 0);
+        const camH = isLow
+          ? (isPortrait ? 3.75 : 3.35)
+          : (isPortrait ? 5.65 : 4.75);
+        const lookAhead = isLow ? 16.0 : 30.0;
+        const targetY = isLow ? 1.95 : 2.10;
 
         camDesired
           .copy(player.worldPos)
@@ -1399,12 +1430,12 @@ function animate() {
         engine.camera.position.lerp(camDesired, Math.min(1, dt * 8.5));
         camTarget
           .copy(player.worldPos)
-          .addScaledVector(player.tangent, 12.5)
+          .addScaledVector(player.tangent, lookAhead)
           .addScaledVector(frameNow.right, camYawLag * 0.35)
-          .add(new THREE.Vector3(0, 1.88, 0));
+          .add(new THREE.Vector3(0, targetY, 0));
         engine.camera.lookAt(camTarget);
         // Subtle arcade camera horizon bank into high-speed turns!
-        engine.camera.rotateZ(THREE.MathUtils.clamp(-camYawLag * 0.016, -0.045, 0.045));
+        engine.camera.rotateZ(THREE.MathUtils.clamp(-camYawLag * 0.015, -0.04, 0.04));
       }
 
       engine.updateSunAnchor(player.worldPos);

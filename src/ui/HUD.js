@@ -209,6 +209,9 @@ export class HUD {
     document.getElementById('btn-race-again')?.addEventListener('click', () => this.cb.onRestart());
     document.getElementById('btn-finish-garage')?.addEventListener('click', () => this.cb.onOpenHome());
     document.getElementById('btn-cam-cycle')?.addEventListener('click', () => this.cb.onCycleCamera?.());
+    document.querySelectorAll('#view-switch-bar [data-cam]').forEach((btn) => {
+      btn.addEventListener('click', () => this.cb.onSelectCamera?.(btn.dataset.cam));
+    });
     document.getElementById('btn-race-map')?.addEventListener('click', () => this.cb.onOpenMapView?.());
     document.getElementById('minimap-box')?.addEventListener('click', () => this.cb.onOpenMapView?.());
 
@@ -313,8 +316,13 @@ export class HUD {
     }
   }
 
-  updateCameraLabel(label) {
+  updateCameraLabel(label, modeId = '') {
     if (this.camCycleBtn) this.camCycleBtn.textContent = `📷 ${label}`;
+    if (modeId) {
+      document.querySelectorAll('#view-switch-bar [data-cam]').forEach((btn) => {
+        btn.classList.toggle('active', btn.dataset.cam === modeId);
+      });
+    }
   }
 
   syncAutoGasUI(active) {
