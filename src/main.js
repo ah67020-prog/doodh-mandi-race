@@ -80,6 +80,7 @@ const state = {
   layers: visualStack.layers,
   cameraModeIdx: 0,
   autoGas: false, // Manual GAS pedal by default so GAS / BRAKE / TURBO feel real (1-tap Auto-Gas toggle in HUD!)
+  healthDamageEnabled: true, // Real progressive Health & Damage physics ON by default (toggleable in Garage/Settings!)
 };
 input.setAutoGas(state.autoGas);
 
@@ -161,12 +162,28 @@ const hud = new HUD({
   },
   onSelectMode: (modeId) => {
     state.mode = modeId;
-    pickups.setMode(modeId);
+    pickups.setMode(modeId, state.healthDamageEnabled);
     weapons.setMode(modeId);
     if (modeId === 'DESI_CHAOS' && PRIMARY_WEAPONS[state.primaryWeapon]?.modeReq === 'FULL_GUNS') {
       state.primaryWeapon = 'MILK_CAN_TOSS';
     }
     hud.renderGarageOptions(state);
+  },
+  onSetHealthMode: (enabled) => {
+    state.healthDamageEnabled = Boolean(enabled);
+    if (player) player.healthDamageEnabled = state.healthDamageEnabled;
+    pickups.setMode(state.mode, state.healthDamageEnabled);
+    hud.syncHealthModeUI(state.healthDamageEnabled);
+  },
+  onToggleHealthMode: () => {
+    state.healthDamageEnabled = !state.healthDamageEnabled;
+    if (player) player.healthDamageEnabled = state.healthDamageEnabled;
+    pickups.setMode(state.mode, state.healthDamageEnabled);
+    hud.syncHealthModeUI(state.healthDamageEnabled);
+    hud.showToast(
+      state.healthDamageEnabled ? '❤️ REAL HEALTH & DAMAGE: ON (Grab 🔧 Crates to Heal!)' : '🛡️ INVINCIBLE MODE: ON',
+      'bonus'
+    );
   },
   onSelectPrimary: (weaponId) => {
     state.primaryWeapon = weaponId;
@@ -229,6 +246,7 @@ const hud = new HUD({
 
 hud.initMiniMap(track);
 hud.syncAutoGasUI(state.autoGas);
+hud.syncHealthModeUI(state.healthDamageEnabled);
 
 function applyInspectPreset(angleId) {
   truckOrbit.autoSpin = false;
@@ -424,6 +442,7 @@ function spawnGrid() {
   });
   engine.scene.add(playerTruck.root);
   player = new PlayerController(playerTruck, track, input);
+  player.healthDamageEnabled = state.healthDamageEnabled;
 
   const gridSlots = [
     { u: 0.024, lane: -3.2 },
@@ -544,7 +563,7 @@ function startRaceCountdown() {
   hud.setScreen('COUNTDOWN');
   hud.finishBanner.style.display = 'none';
   resetRaceEntities();
-  pickups.setMode(state.mode);
+  pickups.setMode(state.mode, state.healthDamageEnabled);
   weapons.setMode(state.mode);
 
   const f0 = track.getFrameAt(player.u);
@@ -600,6 +619,27 @@ input.on('slamRight', () => {
   }
 });
 
+function applyPlayerRealDamage(amount, dirSign, ignite, label) {
+  if (!player || !state.healthDamageEnabled) return;
+  const dmg = Math.max(4, Math.round(amount));
+  const wrecked = player.takeDamage(dmg, dirSign, ignite);
+  if (wrecked) {
+    const boomPos = player.worldPos.clone().add(new THREE.Vector3(0, 1.3, 0));
+    damageVfx.spawnExplosion(boomPos, 1.3);
+    weapons.spillFallingCans(player, 6, 1.5, false);
+    audio.playExplosionCrash();
+    hud.showDamagePopup('💥 TRUCK WRECKED! ROLLOVER!', 'wreck');
+    hud.showToast('💥 TRUCK WRECKED! Roadside Mechanic Recovering...', 'hit');
+  } else {
+    hud.showDamagePopup(`-${dmg} HP`, 'dmg');
+    if (player.health < 38) {
+      hud.showToast(`🔥 ${label}! CRITICAL HEALTH (${Math.round(player.health)}%) — GRAB 🔧 REPAIR!`, 'hit');
+    } else if (label) {
+      hud.showToast(`${label} (-${dmg} HP)`, 'hit');
+    }
+  }
+}
+
 function resolveTruckCollisions() {
   for (let i = 0; i < allRacers.length; i++) {
     for (let j = i + 1; j < allRacers.length; j++) {
@@ -609,48 +649,59 @@ function resolveTruckCollisions() {
       const latDist = a.lateral - b.lateral;
       if (longDist < 5.3 && Math.abs(latDist) < 2.35) {
         const push = latDist >= 0 ? 1 : -1;
-        a.lateral += push * 0.22;
-        b.lateral -= push * 0.22;
+        a.lateral += push * 0.24;
+        b.lateral -= push * 0.24;
         const relSpd = Math.abs(a.speed - b.speed) + Math.abs((a.lateralVel || 0) - (b.lateralVel || 0));
         const contactPos = a.worldPos.clone().lerp(b.worldPos, 0.5).add(new THREE.Vector3(0, 1.15, 0));
-        damageVfx.spawnSparks(contactPos, relSpd > 6 ? 24 : 14, relSpd > 6 ? 1.25 : 0.85);
-        if (relSpd > 6.5) damageVfx.spawnDebris(contactPos, 5, 0.9);
+        damageVfx.spawnSparks(contactPos, relSpd > 6 ? 26 : 14, relSpd > 6 ? 1.25 : 0.85);
+        if (relSpd > 5.5) damageVfx.spawnDebris(contactPos, 6, 0.95);
 
-        const heavyRam = relSpd > 7.5 || a.isBoosting || b.isBoosting;
+        const heavyRam = relSpd > 7.0 || a.isBoosting || b.isBoosting;
+        const playerCollisionDmg = Math.min(28, 6 + relSpd * 1.65);
+
         if (a === player) {
-          player.applyImpulse(push * 4.5, 0.88, heavyRam ? 2.6 : 1.8);
-          if (relSpd > 3.5) weapons.spillFallingCans(player, 1, 0.9, false);
+          player.applyImpulse(push * 4.8, 0.86, heavyRam ? 2.8 : 1.9);
+          if (relSpd > 2.2) {
+            weapons.spillFallingCans(player, heavyRam ? 2 : 1, 0.95, false);
+            applyPlayerRealDamage(playerCollisionDmg, push, heavyRam, `RAMMED BY ${b.truck.config.shortName}`);
+          }
         }
         if (b === player) {
-          player.applyImpulse(-push * 4.5, 0.88, heavyRam ? 2.6 : 1.8);
-          if (relSpd > 3.5) weapons.spillFallingCans(player, 1, 0.9, false);
+          player.applyImpulse(-push * 4.8, 0.86, heavyRam ? 2.8 : 1.9);
+          if (relSpd > 2.2) {
+            weapons.spillFallingCans(player, heavyRam ? 2 : 1, 0.95, false);
+            applyPlayerRealDamage(playerCollisionDmg, -push, heavyRam, `RAMMED BY ${a.truck.config.shortName}`);
+          }
         }
         if (a !== player) {
-          a.applyImpulse(push * (heavyRam ? 7.8 : 4.2), heavyRam ? 0.72 : 0.88, heavyRam ? 1.4 : 0.6);
-          const wrecked = a.takeDamage?.(heavyRam ? 36 : 14, push, heavyRam);
+          a.applyImpulse(push * (heavyRam ? 8.0 : 4.4), heavyRam ? 0.70 : 0.88, heavyRam ? 1.5 : 0.6);
+          const aiDmg = heavyRam ? 38 : Math.min(24, 10 + relSpd * 1.5);
+          const wrecked = a.takeDamage?.(aiDmg, push, heavyRam);
           if (wrecked) {
-            damageVfx.spawnExplosion(contactPos, 1.15);
-            weapons.spillFallingCans(a, 5, 1.4, false);
+            damageVfx.spawnExplosion(contactPos, 1.2);
+            weapons.spillFallingCans(a, 6, 1.5, false);
             audio.playExplosionCrash();
+            hud.showDamagePopup(`💥 ${a.truck.config.shortName} WRECKED!`, 'wreck');
             hud.showToast(`💥 CRASH ROLLOVER! ${a.truck.config.shortName} ON FIRE! 🔥`, 'bonus');
           } else if (relSpd > 3.5) {
             weapons.spillFallingCans(a, 1, 0.9, false);
           }
         }
         if (b !== player) {
-          b.applyImpulse(-push * (heavyRam ? 7.8 : 4.2), heavyRam ? 0.72 : 0.88, heavyRam ? 1.4 : 0.6);
-          const wrecked = b.takeDamage?.(heavyRam ? 36 : 14, -push, heavyRam);
+          b.applyImpulse(-push * (heavyRam ? 8.0 : 4.4), heavyRam ? 0.70 : 0.88, heavyRam ? 1.5 : 0.6);
+          const aiDmg = heavyRam ? 38 : Math.min(24, 10 + relSpd * 1.5);
+          const wrecked = b.takeDamage?.(aiDmg, -push, heavyRam);
           if (wrecked) {
-            damageVfx.spawnExplosion(contactPos, 1.15);
-            weapons.spillFallingCans(b, 5, 1.4, false);
+            damageVfx.spawnExplosion(contactPos, 1.2);
+            weapons.spillFallingCans(b, 6, 1.5, false);
             audio.playExplosionCrash();
+            hud.showDamagePopup(`💥 ${b.truck.config.shortName} WRECKED!`, 'wreck');
             hud.showToast(`💥 CRASH ROLLOVER! ${b.truck.config.shortName} ON FIRE! 🔥`, 'bonus');
           } else if (relSpd > 3.5) {
             weapons.spillFallingCans(b, 1, 0.9, false);
           }
         }
-        if (!heavyRam) audio.playImpactCrunch(false);
-        else audio.playImpactCrunch(true);
+        audio.playImpactCrunch(heavyRam);
       }
     }
   }
@@ -666,10 +717,12 @@ function checkPotholeHits(dt) {
       const latM = Math.abs(player.lateral - ph.lateral);
       if (longM < ph.radius + 1.8 && latM < ph.radius + 0.85) {
         potholeCooldown = 1.15;
-        player.applyImpulse((Math.random() < 0.5 ? -1 : 1) * 2.6, 0.84, 3.8);
+        const pDir = Math.random() < 0.5 ? -1 : 1;
+        player.applyImpulse(pDir * 2.8, 0.82, 4.0);
         weapons.spillFallingCans(player, 2, 1.05, false);
         audio.playImpactCrunch(false);
-        hud.showToast('KHADDA! 2 Milk Cans Spilled!', 'hit');
+        const khaddaDmg = Math.min(18, Math.round(5 + player.speed * 0.4));
+        applyPlayerRealDamage(khaddaDmg, pDir, false, 'KHADDA SUSPENSION HIT');
       }
     }
     for (const ai of aiRacers) {
@@ -887,23 +940,43 @@ function animate() {
         if (trafficEvents.playerHit) {
           const heavy = trafficEvents.playerHit.heavy;
           const hitPos = player.worldPos.clone().addScaledVector(player.tangent, 2.2).add(new THREE.Vector3(0, 1.1, 0));
-          damageVfx.spawnSparks(hitPos, heavy ? 28 : 18, heavy ? 1.35 : 1.0);
-          damageVfx.spawnDebris(hitPos, heavy ? 10 : 5, heavy ? 1.2 : 0.9);
-          if (heavy) damageVfx.spawnExplosion(hitPos, 0.85);
-          player.takeDamage(heavy ? 28 : 14, Math.random() < 0.5 ? -1 : 1, heavy);
+          damageVfx.spawnSparks(hitPos, heavy ? 32 : 20, heavy ? 1.4 : 1.05);
+          damageVfx.spawnDebris(hitPos, heavy ? 12 : 6, heavy ? 1.25 : 0.9);
+          if (heavy) damageVfx.spawnExplosion(hitPos, 0.9);
           weapons.spillFallingCans(player, heavy ? 4 : 2, heavy ? 1.35 : 1.0, false);
           if (heavy) audio.playExplosionCrash();
           else audio.playImpactCrunch(false);
-          hud.showToast(`💥 CRASH: ${trafficEvents.playerHit.label}! Milk Cans Spilled!`, 'hit');
+
+          // Velocity-based real crash damage (high-speed bus/truck crash = huge HP loss!)
+          const speedDmg = Math.round((heavy ? 18 : 9) + Math.abs(player.speed) * (heavy ? 0.72 : 0.36));
+          applyPlayerRealDamage(speedDmg, Math.random() < 0.5 ? -1 : 1, heavy, `CRASHED INTO ${trafficEvents.playerHit.label}`);
         } else if (trafficEvents.nearMiss) {
           player.rage = Math.min(100, player.rage + 16);
           hud.showToast(`NEAR MISS (${trafficEvents.nearMiss.label}) +TURBO & +RAGE!`, 'bonus');
         }
 
-        pickups.update(dt, raceElapsed, player, aiRacers, (racer, spec, isPl) => {
-          racer.heldSpecial = spec;
-          if (isPl) hud.showToast(`PICKED UP: ${spec.icon} ${spec.label} [G]`, 'bonus');
-        });
+        pickups.update(
+          dt,
+          raceElapsed,
+          player,
+          aiRacers,
+          (racer, spec, isPl) => {
+            racer.heldSpecial = spec;
+            if (isPl) hud.showToast(`PICKED UP: ${spec.icon} ${spec.label} [G]`, 'bonus');
+          },
+          (racer, isPl) => {
+            if (isPl) {
+              player.heal(35);
+              audio.playRepairChime();
+              hud.showDamagePopup('+35 HP 🔧', 'heal');
+              hud.showToast(`🔧 ROADSIDE MECHANIC REPAIR! Health: ${Math.round(player.health)}%`, 'bonus');
+            } else {
+              racer.stability = Math.min(100, (racer.stability ?? 100) + 35);
+              racer.fireTimer = 0;
+              racer.updateNameplate?.();
+            }
+          }
+        );
 
         updateAICombat();
         weapons.update(dt, player, aiRacers, allRacers, (m, k) => hud.showToast(m, k));
@@ -918,7 +991,7 @@ function animate() {
       visualStack.update(player.worldPos, dt);
 
       const frameNow = track.getFrameAt(player.u);
-      audio.updateEngine(player.speedKmh, player.isBoosting, frameNow.inWater, frameNow.zone.id);
+      audio.updateEngine(player.speedKmh, player.isBoosting, frameNow.inWater, frameNow.zone.id, player.rpm);
 
       // Camera system: Chase / 360° Live Orbit / Hood / Aerial MapCam + Instant Look-Back ('C' or 👁️ BACK button!)
       const isPortrait = window.innerWidth < window.innerHeight;

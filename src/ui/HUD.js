@@ -58,6 +58,16 @@ export class HUD {
     this.fxSmokeEl = document.getElementById('fx-smoke');
     this.fxElecEl = document.getElementById('fx-electric');
     this.fxHitEl = document.getElementById('fx-hit');
+    this.fxCrackEl = document.getElementById('fx-crack');
+    this.dmgPopupEl = document.getElementById('dmg-popup');
+    this.healthWrapEl = document.getElementById('hud-health-wrap');
+    this.healthLblEl = document.getElementById('hud-health-lbl');
+    this.healthValEl = document.getElementById('hud-health-val');
+    this.healthFillEl = document.getElementById('hud-health-fill');
+    this.gearEl = document.getElementById('hud-gear');
+    this.rpmEl = document.getElementById('hud-rpm');
+    this.massEl = document.getElementById('hud-mass');
+    this.dmgPopupTimer = null;
     this.showcaseBannerEl = document.getElementById('showcase-banner');
     this.showcaseStepEl = document.getElementById('showcase-step');
     this.showcaseTextEl = document.getElementById('showcase-text');
@@ -221,6 +231,32 @@ export class HUD {
     document.getElementById('btn-baked-spill')?.addEventListener('click', () => this.cb.onPlayBakedClip?.('rearCanSpill'));
     document.getElementById('btn-baked-rollover')?.addEventListener('click', () => this.cb.onPlayBakedClip?.('sideRollover'));
     document.getElementById('btn-showcase-reel')?.addEventListener('click', () => this.cb.onToggleShowcase?.());
+    document.getElementById('btn-g-health-real')?.addEventListener('click', () => this.cb.onSetHealthMode?.(true));
+    document.getElementById('btn-g-health-inv')?.addEventListener('click', () => this.cb.onSetHealthMode?.(false));
+    document.getElementById('btn-toggle-health-mode')?.addEventListener('click', () => this.cb.onToggleHealthMode?.());
+  }
+
+  syncHealthModeUI(enabled) {
+    document.getElementById('btn-g-health-real')?.classList.toggle('active', Boolean(enabled));
+    document.getElementById('btn-g-health-inv')?.classList.toggle('active', !enabled);
+    const inRaceBtn = document.getElementById('btn-toggle-health-mode');
+    if (inRaceBtn) {
+      inRaceBtn.classList.toggle('active', Boolean(enabled));
+      inRaceBtn.textContent = enabled ? '❤️ Health Damage: ON' : '🛡️ Health: INVINCIBLE';
+    }
+    if (this.healthWrapEl) {
+      this.healthWrapEl.style.display = enabled ? 'block' : 'none';
+    }
+  }
+
+  showDamagePopup(text, kind = 'dmg') {
+    if (!this.dmgPopupEl) return;
+    this.dmgPopupEl.textContent = text;
+    this.dmgPopupEl.className = `show ${kind}`;
+    clearTimeout(this.dmgPopupTimer);
+    this.dmgPopupTimer = setTimeout(() => {
+      this.dmgPopupEl.className = '';
+    }, 850);
   }
 
   setScreen(screen) {
@@ -420,6 +456,47 @@ export class HUD {
     this.progPctEl.textContent = `${Math.round(player.u * 100)}%`;
     this.spilledEl.textContent = `Cans: ${player.spilledCans}`;
     this.kmhEl.textContent = String(player.speedKmh);
+    if (this.gearEl) this.gearEl.textContent = player.gear === 'R' ? 'R' : `G${player.gear}`;
+    if (this.rpmEl) {
+      const rpmPct = Math.max(8, Math.min(100, ((player.rpm - 800) / 2600) * 100));
+      this.rpmEl.style.width = `${Math.round(rpmPct)}%`;
+    }
+    if (this.massEl) {
+      this.massEl.textContent = `KM/H • ${(player.currentMassKg / 1000).toFixed(1)}T`;
+    }
+
+    // Live Truck Health Bar + Critical Fire Warning + Cracked Windshield Overlay!
+    const hp = Math.round(player.health ?? 100);
+    if (this.healthFillEl && this.healthValEl && this.healthLblEl && this.healthWrapEl) {
+      this.healthFillEl.style.width = `${hp}%`;
+      this.healthValEl.textContent = `${hp}%`;
+      if (player.rolloverTimer > 0) {
+        this.healthFillEl.style.background = '#ef4444';
+        this.healthLblEl.textContent = '💥 WRECKED (TOW...)';
+        this.healthLblEl.style.color = '#fca5a5';
+        this.healthWrapEl.classList.add('crit');
+      } else if (hp < 38) {
+        this.healthFillEl.style.background = 'linear-gradient(90deg, #b91c1c, #ef4444)';
+        this.healthLblEl.textContent = '🔥 ENGINE FIRE!';
+        this.healthLblEl.style.color = '#f87171';
+        this.healthWrapEl.classList.add('crit');
+      } else if (hp < 68) {
+        this.healthFillEl.style.background = 'linear-gradient(90deg, #d97706, #fbbf24)';
+        this.healthLblEl.textContent = '⚠️ DAMAGED';
+        this.healthLblEl.style.color = '#fde047';
+        this.healthWrapEl.classList.remove('crit');
+      } else {
+        this.healthFillEl.style.background = 'linear-gradient(90deg, #16a34a, #4ade80)';
+        this.healthLblEl.textContent = '❤️ HEALTH';
+        this.healthLblEl.style.color = '#4ade80';
+        this.healthWrapEl.classList.remove('crit');
+      }
+    }
+    if (this.fxCrackEl) {
+      const crackOp = !player.healthDamageEnabled || hp >= 50 ? 0 : hp < 25 ? 0.78 : 0.36;
+      this.fxCrackEl.style.opacity = String(crackOp);
+    }
+
     this.boostEl.style.width = `${Math.round(player.boostCharge)}%`;
     this.rageEl.style.width = `${Math.round(player.rage)}%`;
     this.rageSlotEl.classList.toggle('overdrive', player.overdriveTimer > 0);

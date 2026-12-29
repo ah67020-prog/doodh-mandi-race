@@ -70,12 +70,15 @@ export class AudioManager {
     surfSrc.start();
   }
 
-  updateEngine(speedKmh, boosting, inWater, zoneId = 'FARMS_DIRT') {
+  updateEngine(speedKmh, boosting, inWater, zoneId = 'FARMS_DIRT', rpm = null) {
     if (!this.ctx || !this.engineOsc || this.muted) return;
     const t = this.ctx.currentTime;
-    const freq = 42 + speedKmh * 0.72 + (boosting ? 18 : 0);
-    this.engineOsc.frequency.setTargetAtTime(freq, t, 0.08);
-    this.engineGain.gain.setTargetAtTime(boosting ? 0.095 : inWater ? 0.068 : 0.055, t, 0.1);
+    // Use real 6-speed diesel RPM when provided so gear shifts are audible!
+    const freq = rpm !== null
+      ? 36 + ((rpm - 800) / 2600) * 86 + (boosting ? 16 : 0)
+      : 42 + speedKmh * 0.72 + (boosting ? 18 : 0);
+    this.engineOsc.frequency.setTargetAtTime(Math.max(32, freq), t, 0.06);
+    this.engineGain.gain.setTargetAtTime(boosting ? 0.095 : inWater ? 0.068 : 0.055, t, 0.08);
 
     if (this.surfGain && this.surfFilter) {
       const spdNorm = Math.min(1, speedKmh / 95);
@@ -84,6 +87,24 @@ export class AudioManager {
       this.surfFilter.frequency.setTargetAtTime(targetFreq, t, 0.1);
       this.surfGain.gain.setTargetAtTime(targetGain, t, 0.1);
     }
+  }
+
+  playRepairChime() {
+    if (!this.ctx || this.muted) return;
+    const t = this.ctx.currentTime;
+    // Crisp metallic mechanical wrench clink-clink on Repair Kit pickup
+    [520, 780].forEach((freq, i) => {
+      const osc = this.ctx.createOscillator();
+      const g = this.ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(freq, t + i * 0.09);
+      g.gain.setValueAtTime(0.10, t + i * 0.09);
+      g.gain.exponentialRampToValueAtTime(0.001, t + i * 0.09 + 0.16);
+      osc.connect(g);
+      g.connect(this.ctx.destination);
+      osc.start(t + i * 0.09);
+      osc.stop(t + i * 0.09 + 0.18);
+    });
   }
 
   playCanClang(intensity = 1.0) {

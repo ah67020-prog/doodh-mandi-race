@@ -1,9 +1,16 @@
 import * as THREE from 'three';
 
+const GEAR_RATIOS = [0, 3.85, 2.55, 1.82, 1.34, 1.02, 0.80]; // 6-speed Mazda T3500 commercial diesel gearbox
+const GEAR_MAX_KMH = [0, 24, 44, 66, 88, 108, 134];
+
 /**
- * Arcade-sim spline-assisted Mazda T3500 Player Controller.
- * Delivers weighty commercial truck feel, surface grip differences (dirt / flooded water / asphalt),
- * body roll & pitch, diesel turbo boost, spinning wheels, rattling milk cans, and popping lids.
+ * Heavy Commercial Vehicle Physics & Real Health/Damage Controller for Mazda T3500.
+ * Features:
+ * - 6-Speed Diesel Transmission (R, G1–G6) with authentic low-end torque curve & RPM shift drops
+ * - Dynamic Cargo Mass (4,840 kg full 24 milk cans -> 3,400 kg empty) affecting accel, braking & roll
+ * - Surface-dependent tire grip & slip-angle drifting (Asphalt vs Karachi Dirt vs Flooded Canal)
+ * - Heavy spring-damper suspension + anti-roll bar stabilization + speed-sensitive steering
+ * - Real Health & Mechanical Degradation (70% smoke -> 40% engine fire & speed loss -> 0% rollover wreck)
  */
 export class PlayerController {
   constructor(truck, track, input) {
@@ -15,19 +22,35 @@ export class PlayerController {
     this.lateral = 0.0;
     this.speed = 0.0;          // m/s forward along spline
     this.lateralVel = 0.0;     // m/s sideways
+    this.slipAngle = 0.0;      // realistic tire slip angle on dirt/water
     this.headingOffset = 0.0;  // visual yaw drift angle
     this.boostCharge = 100.0;  // 0..100 diesel turbo tank
     this.isBoosting = false;
-    this.stability = 100.0;    // 0..100 vehicle health/armor
+
+    // 6-Speed Diesel Gearbox & RPM
+    this.gear = 1;
+    this.rpm = 850;
+    this.shiftDipTimer = 0.0;
+
+    // Real Truck Health & Damage System (toggleable via healthDamageEnabled)
+    this.healthDamageEnabled = true;
+    this.health = 100.0;
+    this.stability = 100.0;    // Alias synced with health for DamageEffects
     this.fireTimer = 0.0;
     this.hitShakeTimer = 0.0;
+    this.rolloverTimer = 0.0;
+    this.rolloverDir = 1;
+    this.rolloverAngle = 0.0;
+    this.rolloverHop = 0.0;
+    this.wreckCount = 0;
+
     this.stallTimer = 0.0;
     this.flatTireTimer = 0.0;
     this.spinoutTimer = 0.0;
     this.dahiTimer = 0.0;
     this.smokeBlindTimer = 0.0;
     this.electricTimer = 0.0;
-    this.rage = 0.0;           // 0..100 -> 100 triggers 6s Overdrive Gatling!
+    this.rage = 0.0;
     this.overdriveTimer = 0.0;
     this.spilledCans = 0;
     this.heldSpecial = null;
@@ -36,7 +59,7 @@ export class PlayerController {
     this.finished = false;
     this.finishTime = 0;
 
-    // Independent spring-damper chassis physics (roll, pitch, bounce, wheel-hop & weathering)
+    // Heavy spring-damper chassis physics (roll, pitch, bounce, wheel-hop)
     this.bodyRoll = 0;
     this.rollVel = 0;
     this.bodyPitch = 0;
@@ -58,11 +81,22 @@ export class PlayerController {
     this.lateral = 0.0;
     this.speed = 0.0;
     this.lateralVel = 0.0;
+    this.slipAngle = 0.0;
     this.headingOffset = 0.0;
     this.boostCharge = 100.0;
+    this.gear = 1;
+    this.rpm = 850;
+    this.shiftDipTimer = 0.0;
+
+    this.health = 100.0;
     this.stability = 100.0;
     this.fireTimer = 0.0;
     this.hitShakeTimer = 0.0;
+    this.rolloverTimer = 0.0;
+    this.rolloverAngle = 0.0;
+    this.rolloverHop = 0.0;
+    this.wreckCount = 0;
+
     this.stallTimer = 0.0;
     this.flatTireTimer = 0.0;
     this.spinoutTimer = 0.0;
@@ -94,29 +128,64 @@ export class PlayerController {
     this.syncVisuals(0);
   }
 
-  /** External hit impulse from rival bumps, potholes, traffic, or thrown milk cans. */
+  /** Total dynamic truck + milk cargo mass in kg (heavier = stronger momentum, slightly slower accel/braking). */
+  get currentMassKg() {
+    const cansLeft = Math.max(0, 24 - this.spilledCans);
+    return 3400 + cansLeft * 60; // 4,840 kg fully loaded -> 3,400 kg empty
+  }
+
+  /** External hit impulse from rival bumps, potholes, traffic, or weapons. */
   applyImpulse(lateralKick, speedMult = 0.72, verticalJolt = 2.8) {
-    this.lateralVel += lateralKick;
+    const massInertia = 4200 / this.currentMassKg;
+    this.lateralVel += lateralKick * massInertia;
     this.speed *= speedMult;
-    this.suspensionVel += verticalJolt;
-    this.hitShakeTimer = Math.max(this.hitShakeTimer, Math.min(0.45, verticalJolt * 0.1));
+    this.suspensionVel += verticalJolt * massInertia;
+    this.rollVel += Math.sign(lateralKick || 1) * Math.min(3.5, Math.abs(lateralKick) * 0.28);
+    this.pitchVel -= Math.min(2.2, (1 - speedMult) * 6.5);
+    this.hitShakeTimer = Math.max(this.hitShakeTimer, Math.min(0.55, verticalJolt * 0.12));
     this.popLids(verticalJolt * 0.65);
   }
 
+  /**
+   * Real progressive damage system:
+   * - Reduces Health (stays down until repaired via 🔧 Repair Crate or roadside tow!)
+   * - < 68% HP: radiator smoke + mild power loss
+   * - < 38% HP: engine catches FIRE + heavy smoke + steering pull
+   * - 0% HP: full violent 70° rollover wreck crash + 2.6s roadside mechanic recovery to 70% HP!
+   */
   takeDamage(amount, dirSign = 1, ignite = false) {
-    this.stability = Math.max(0, this.stability - amount);
-    this.hitShakeTimer = Math.max(this.hitShakeTimer, 0.35);
-    if (ignite || this.stability < 30) {
-      this.fireTimer = Math.max(this.fireTimer, 3.2);
+    if (!this.healthDamageEnabled || this.rolloverTimer > 0) return false;
+    const dmg = Math.max(1, Math.round(amount));
+    this.health = Math.max(0, this.health - dmg);
+    this.stability = this.health;
+    this.hitShakeTimer = Math.max(this.hitShakeTimer, Math.min(0.65, 0.22 + dmg * 0.012));
+
+    if (ignite || this.health < 38) {
+      this.fireTimer = Math.max(this.fireTimer, this.health < 25 ? 6.0 : 3.8);
     }
-    if (this.stability <= 0) {
-      this.stability = 100;
-      this.stallTimer = 1.4;
-      this.rollVel += dirSign * 4.8;
-      this.suspensionVel += 3.8;
+
+    if (this.health <= 0) {
+      this.rolloverTimer = 2.65;
+      this.rolloverDir = dirSign >= 0 ? 1 : -1;
+      this.fireTimer = 5.5;
+      this.stallTimer = 2.65;
+      this.wreckCount++;
+      this.speed *= 0.35;
+      this.lateralVel += this.rolloverDir * 5.2;
+      this.suspensionVel += 4.2;
+      this.popLids(3.6);
       return true;
     }
     return false;
+  }
+
+  /** Restores truck health, extinguishes hood fire & clears mechanical damage penalties. */
+  heal(amount = 35) {
+    this.health = Math.min(100, this.health + amount);
+    this.stability = this.health;
+    if (this.health >= 42) this.fireTimer = 0;
+    this.flatTireTimer = 0;
+    this.stallTimer = 0;
   }
 
   popLids(intensity = 1.8) {
@@ -132,35 +201,36 @@ export class PlayerController {
     const stats = this.truck.config.stats;
     const baseMaxMs = stats.topSpeedKmh / 3.6;
 
-    // Surface feel modifiers
-    let grip = 1.0;
-    let drag = 0.14;
-    let surfaceRoughness = 0.35;
+    // Realistic Karachi surface physics (tire grip, rolling resistance, hydroplaning, bump roughness)
+    let tireGrip = 1.0;
+    let rollingDrag = 0.13;
+    let surfaceRoughness = 0.32;
     if (f.zone.id === 'FARMS_DIRT') {
-      grip = 0.86;
-      drag = 0.18;
-      surfaceRoughness = 0.75;
+      tireGrip = 0.78;
+      rollingDrag = 0.20;
+      surfaceRoughness = 0.82;
     } else if (f.inWater) {
-      grip = 0.76;
-      drag = 0.32;
-      surfaceRoughness = 0.55;
+      tireGrip = 0.68;
+      rollingDrag = 0.38;
+      surfaceRoughness = 0.52;
     } else if (f.zone.id === 'BAZAAR_HIGHWAY') {
-      grip = 1.08;
-      drag = 0.11;
-      surfaceRoughness = 0.20;
+      tireGrip = 1.12;
+      rollingDrag = 0.10;
+      surfaceRoughness = 0.18;
     }
 
     const absLat = Math.abs(this.lateral);
-    const offRoad = absLat > f.roadHalfWidth - 0.6;
+    const offRoad = absLat > f.roadHalfWidth - 0.55;
     if (offRoad) {
-      drag += 0.42;
-      surfaceRoughness += 0.9;
+      tireGrip *= 0.72;
+      rollingDrag += 0.45;
+      surfaceRoughness += 0.95;
     }
 
     if (this.stallTimer > 0) this.stallTimer = Math.max(0, this.stallTimer - dt);
     if (this.fireTimer > 0) this.fireTimer = Math.max(0, this.fireTimer - dt);
     if (this.hitShakeTimer > 0) this.hitShakeTimer = Math.max(0, this.hitShakeTimer - dt);
-    if (this.stability < 100 && this.fireTimer <= 0) this.stability = Math.min(100, this.stability + dt * 4.5);
+    if (this.shiftDipTimer > 0) this.shiftDipTimer = Math.max(0, this.shiftDipTimer - dt);
     if (this.flatTireTimer > 0) this.flatTireTimer = Math.max(0, this.flatTireTimer - dt);
     if (this.spinoutTimer > 0) this.spinoutTimer = Math.max(0, this.spinoutTimer - dt);
     if (this.dahiTimer > 0) this.dahiTimer = Math.max(0, this.dahiTimer - dt);
@@ -168,6 +238,39 @@ export class PlayerController {
     if (this.electricTimer > 0) this.electricTimer = Math.max(0, this.electricTimer - dt);
     if (this.primaryCooldown > 0) this.primaryCooldown = Math.max(0, this.primaryCooldown - dt);
     if (this.slamCooldown > 0) this.slamCooldown = Math.max(0, this.slamCooldown - dt);
+
+    // Keep stability strictly synced with health (NO free auto-heal in Real Health mode!)
+    if (!this.healthDamageEnabled) {
+      this.health = 100;
+      this.fireTimer = 0;
+    }
+    this.stability = this.health;
+
+    // Real Player Rollover Crash & Roadside Tow Recovery Animation
+    if (this.rolloverTimer > 0) {
+      this.rolloverTimer = Math.max(0, this.rolloverTimer - dt);
+      const elapsed = 2.65 - this.rolloverTimer;
+      if (elapsed < 0.50) {
+        const p = elapsed / 0.50;
+        this.rolloverAngle = this.rolloverDir * 1.18 * Math.sin(p * Math.PI * 0.5);
+        this.rolloverHop = Math.sin(p * Math.PI) * 0.95;
+      } else if (elapsed < 1.95) {
+        this.rolloverAngle = this.rolloverDir * (1.14 + Math.sin(elapsed * 14) * 0.05);
+        this.rolloverHop = 0.42;
+      } else {
+        const ease = 1 - Math.min(1, (elapsed - 1.95) / 0.70);
+        this.rolloverAngle = this.rolloverDir * 1.14 * ease;
+        this.rolloverHop = 0.42 * ease;
+      }
+      if (this.rolloverTimer <= 0) {
+        this.rolloverAngle = 0;
+        this.rolloverHop = 0;
+        this.health = 72; // Roadside mechanic recovery!
+        this.stability = 72;
+        this.fireTimer = 0;
+      }
+    }
+
     if (this.overdriveTimer > 0) {
       this.overdriveTimer = Math.max(0, this.overdriveTimer - dt);
       this.rage = (this.overdriveTimer / 6.0) * 100;
@@ -175,77 +278,146 @@ export class PlayerController {
       this.overdriveTimer = 6.0;
     }
 
-    const brake = raceActive ? this.input.brake : 0;
-    const rawBoost = Boolean(raceActive && !this.finished && this.input.boost && this.boostCharge > 4 && brake === 0 && this.stallTimer <= 0);
-    // Pressing TURBO (NOS) works seamlessly even with 1 thumb on mobile (auto-applies full throttle)!
-    const throttle = raceActive && !this.finished && this.stallTimer <= 0 && brake === 0 ? (this.input.throttle || rawBoost ? 1 : 0) : 0;
-    let steer = raceActive && !this.finished ? this.input.steer : 0;
+    const wrecked = this.rolloverTimer > 0;
+    const brake = raceActive && !wrecked ? this.input.brake : 0;
+    const rawBoost = Boolean(
+      raceActive && !this.finished && !wrecked && this.input.boost && this.boostCharge > 4 && brake === 0 && this.stallTimer <= 0
+    );
+    const throttle =
+      raceActive && !this.finished && !wrecked && this.stallTimer <= 0 && brake === 0
+        ? this.input.throttle || rawBoost
+          ? 1
+          : 0
+        : 0;
+    let steer = raceActive && !this.finished && !wrecked ? this.input.steer : 0;
+
+    // Mechanical damage penalties (damaged steering pull, flat tire wobble, spinout)
+    const healthPerfMult = !this.healthDamageEnabled
+      ? 1.0
+      : this.health < 38
+        ? 0.84
+        : this.health < 68
+          ? 0.93
+          : 1.0;
+
+    if (this.healthDamageEnabled && this.health < 38 && this.speed > 10) {
+      steer += Math.sin(raceElapsedSec * 7.5) * 0.14; // Damaged front tie-rod pull!
+    }
     if (this.flatTireTimer > 0) {
-      steer += Math.sin(raceElapsedSec * 14) * 0.48;
-      grip *= 0.72;
+      steer += Math.sin(raceElapsedSec * 14) * 0.45;
+      tireGrip *= 0.68;
     }
     if (this.spinoutTimer > 0) {
       steer += Math.sin(raceElapsedSec * 9) * 0.85;
-      grip *= 0.45;
+      tireGrip *= 0.42;
     }
 
-    // Diesel Turbo Boost (Works standalone on mobile TURBO button!)
+    // Diesel Turbo Boost (standalone 1-thumb mobile button!)
     this.isBoosting = rawBoost;
     if (this.isBoosting) {
-      this.boostCharge = Math.max(0, this.boostCharge - 28 * dt);
+      this.boostCharge = Math.max(0, this.boostCharge - 27 * dt);
     } else {
-      this.boostCharge = Math.min(100, this.boostCharge + 14 * dt);
+      this.boostCharge = Math.min(100, this.boostCharge + 13 * dt);
+    }
+
+    // Dynamic Cargo Mass Factor (lighter when cans spill, heavier when fully loaded!)
+    const massFactor = 4400 / this.currentMassKg; // ~0.91 full -> 1.29 empty
+
+    // 6-Speed Diesel Transmission Shifting + Realistic Low-End Torque Curve!
+    const kmhNow = Math.max(0, this.speed * 3.6);
+    if (this.speed < -0.4) {
+      this.gear = 'R';
+      this.rpm = THREE.MathUtils.clamp(950 + Math.abs(this.speed) * 260, 900, 2900);
+    } else {
+      let targetGear = 1;
+      for (let g = 1; g <= 6; g++) {
+        if (kmhNow >= GEAR_MAX_KMH[g] * 0.88 && g < 6) targetGear = g + 1;
+      }
+      if (typeof this.gear === 'number' && targetGear > this.gear && throttle > 0) {
+        this.shiftDipTimer = 0.11; // Realistic brief commercial diesel gearshift pause!
+        this.pitchVel -= 0.25;
+      }
+      this.gear = targetGear;
+      const gMin = GEAR_MAX_KMH[targetGear - 1] * 0.65;
+      const gMax = GEAR_MAX_KMH[targetGear];
+      const gearFrac = THREE.MathUtils.clamp((kmhNow - gMin) / Math.max(12, gMax - gMin), 0, 1);
+      const targetRpm = 850 + gearFrac * 2250 + (this.isBoosting ? 320 : 0) + (throttle > 0 ? 180 : 0);
+      this.rpm = THREE.MathUtils.lerp(this.rpm, targetRpm, Math.min(1, dt * 10));
     }
 
     const maxMs =
       baseMaxMs *
-      (this.isBoosting ? 1.28 : 1.0) *
-      (f.inWater ? 0.88 : 1.0) *
-      (this.flatTireTimer > 0 ? 0.64 : 1.0);
-    const accelForce = stats.accel * (this.isBoosting ? 1.62 : 1.18);
+      healthPerfMult *
+      (this.isBoosting ? 1.26 : 1.0) *
+      (f.inWater ? 0.85 : 1.0) *
+      (this.flatTireTimer > 0 ? 0.62 : 1.0);
 
-    // Responsive Diesel low-end torque launch curve
+    // Commercial Diesel Torque Curve: huge torque in gears 1-3, steady heavy pull in gears 4-6!
+    const gearRatio = typeof this.gear === 'number' ? GEAR_RATIOS[this.gear] : 2.8;
+    const shiftMult = this.shiftDipTimer > 0 ? 0.35 : 1.0;
+    const dieselTorque = THREE.MathUtils.clamp(0.45 + gearRatio * 0.26, 0.55, 1.38);
+
     if (throttle > 0) {
-      const torqueScale = Math.max(0.32, 1.12 - (Math.max(0, this.speed) / maxMs) * 0.72);
-      this.speed += accelForce * torqueScale * dt;
+      const topTaper = Math.max(0.22, 1.0 - Math.pow(Math.max(0, this.speed) / Math.max(1, maxMs), 1.6) * 0.78);
+      const accelForce = stats.accel * massFactor * dieselTorque * topTaper * shiftMult * (this.isBoosting ? 1.52 : 1.08);
+      this.speed += accelForce * dt;
     }
-    // Progressive Brakes + Smooth Reverse when stopped!
+
+    // Real Heavy Commercial Braking (affected by cargo weight + surface grip!) + Smooth Reverse
     if (brake > 0) {
-      if (this.speed > 0.5) {
-        this.speed = Math.max(0, this.speed - 34.0 * dt);
+      if (this.speed > 0.6) {
+        const brakeDecel = 31.0 * tireGrip * massFactor;
+        this.speed = Math.max(0, this.speed - brakeDecel * dt);
       } else {
-        this.speed = Math.max(-7.5, this.speed - 12.0 * dt);
+        this.speed = Math.max(-7.5, this.speed - 11.5 * dt);
       }
     }
 
-    // Natural aerodynamic + surface rolling resistance (coasts smoothly when off gas)
-    this.speed -= this.speed * (throttle === 0 && brake === 0 ? drag * 1.45 : drag) * dt;
+    // Realistic Engine Braking (Jake-brake compression drag when lifting off throttle) + Rolling/Aero Drag
+    const engineBrake = throttle === 0 && brake === 0 && this.speed > 1.5 ? 1.65 : 0;
+    const aeroDrag = 0.0042 * this.speed * Math.abs(this.speed);
+    this.speed -= (this.speed * rollingDrag + aeroDrag + Math.sign(this.speed) * engineBrake) * dt;
+    if (wrecked) this.speed = THREE.MathUtils.lerp(this.speed, 0, Math.min(1, dt * 2.4));
+
     if (this.speed > maxMs) {
-      this.speed = THREE.MathUtils.lerp(this.speed, maxMs, dt * 3.5);
+      this.speed = THREE.MathUtils.lerp(this.speed, maxMs, dt * 3.0);
     }
     this.speed = THREE.MathUtils.clamp(this.speed, -7.5, maxMs * 1.18);
 
-    // Dynamic brake-light intensity (manual braking, hard curve scrub, or pothole/impact decel)
+    // Dynamic brake-light intensity
     const decelRate = (this.prevSpeed - this.speed) / Math.max(dt, 0.008);
-    const targetBrake = brake > 0 ? 1.0 : decelRate > 3.2 ? THREE.MathUtils.clamp((decelRate - 2.5) / 8.0, 0.35, 1.0) : 0.0;
+    const targetBrake =
+      brake > 0 ? 1.0 : decelRate > 3.2 ? THREE.MathUtils.clamp((decelRate - 2.5) / 8.0, 0.35, 1.0) : 0.0;
     this.brakeIntensity = THREE.MathUtils.lerp(this.brakeIntensity, targetBrake, Math.min(1, dt * 14));
 
-    // Steering lateral velocity (speed-sensitive heavy truck handling)
-    const speedFactor = THREE.MathUtils.clamp(Math.abs(this.speed) / 9.0, 0.12, 1.0);
-    const targetLatVel = steer * 11.2 * stats.handling * grip * speedFactor;
-    this.lateralVel = THREE.MathUtils.lerp(this.lateralVel, targetLatVel, Math.min(1, dt * (6.2 * grip)));
+    // Speed-Sensitive Commercial Steering + Natural Return-to-Center + Dirt/Water Slip Angle!
+    const steerRate = Math.abs(steer) > 0.01 ? 7.5 : 10.5; // Fast natural return-to-center
+    this.steerSmooth = THREE.MathUtils.lerp(this.steerSmooth, steer, Math.min(1, dt * steerRate));
+
+    const speedRatio = THREE.MathUtils.clamp(Math.abs(this.speed) / 30.0, 0, 1);
+    const speedSteerCurve = THREE.MathUtils.lerp(1.18, 0.64, speedRatio); // Nimble low-speed, planted highway stability!
+    const moveFactor = THREE.MathUtils.clamp(Math.abs(this.speed) / 7.5, 0.14, 1.0);
+    const dirSign = this.speed >= -0.2 ? 1 : -1;
+
+    const targetLatVel = this.steerSmooth * 11.4 * stats.handling * tireGrip * speedSteerCurve * moveFactor * dirSign;
+    const lateralGripResponse = (4.8 * tireGrip) * (0.85 + 0.15 * massFactor);
+    this.lateralVel = THREE.MathUtils.lerp(this.lateralVel, targetLatVel, Math.min(1, dt * lateralGripResponse));
     this.lateral += this.lateralVel * dt;
 
-    // Soft guardrail boundary at shoulder edge
+    // Realistic slip-angle drift on loose Karachi dirt & flooded canal water!
+    const desiredSlip = (targetLatVel - this.lateralVel) * (1.28 - tireGrip) * 0.045;
+    this.slipAngle = THREE.MathUtils.lerp(this.slipAngle, THREE.MathUtils.clamp(desiredSlip, -0.22, 0.22), Math.min(1, dt * 6));
+
+    // Guardrail / Dirt Bank boundary (scraping speed loss + body knockback)
     const maxLat = f.roadHalfWidth + 1.8;
     if (this.lateral < -maxLat) {
       this.lateral = -maxLat;
       this.lateralVel = Math.max(0, this.lateralVel * -0.35);
-      this.speed *= 0.92;
+      this.speed *= 0.91;
     } else if (this.lateral > maxLat) {
       this.lateral = maxLat;
       this.lateralVel = Math.min(0, this.lateralVel * -0.35);
-      this.speed *= 0.92;
+      this.speed *= 0.91;
     }
 
     // Advance along spline
@@ -257,33 +429,43 @@ export class PlayerController {
       this.finishTime = raceElapsedSec;
     }
 
-    // Independent spring-damper chassis physics:
-    // - Nose lifts on throttle/boost, dips on braking (true longitudinal accel)
-    // - Body rolls outward on corners
-    // - Subtle high-frequency vibration over rough Karachi dirt
+    // Heavy Commercial Spring-Damper Suspension + Anti-Roll Bar Physics:
     const longAccel = dt > 0.001 ? (this.speed - this.prevSpeed) / dt : 0;
     this.prevSpeed = this.speed;
-    this.steerSmooth = THREE.MathUtils.lerp(this.steerSmooth, steer, Math.min(1, dt * 10));
 
-    const targetRoll = THREE.MathUtils.clamp(-this.steerSmooth * 0.115 * speedFactor - this.lateralVel * 0.006, -0.18, 0.18);
-    const targetPitch = THREE.MathUtils.clamp(longAccel * 0.0038 + (this.isBoosting ? 0.028 : 0) - (brake > 0 ? 0.052 : 0), -0.11, 0.09);
+    const cargoLoadRoll = 1.0 + Math.max(0, 24 - this.spilledCans) * 0.012; // Full milk load rolls noticeably more!
+    const targetRoll = THREE.MathUtils.clamp(
+      (-this.steerSmooth * 0.105 * moveFactor - this.lateralVel * 0.0075) * cargoLoadRoll,
+      -0.21,
+      0.21
+    );
+    const targetPitch = THREE.MathUtils.clamp(
+      longAccel * 0.0046 + (this.isBoosting ? 0.032 : 0) - (brake > 0 ? 0.068 : 0),
+      -0.13,
+      0.10
+    );
 
-    this.rollVel += ((targetRoll - this.bodyRoll) * 58.0 - this.rollVel * 8.5) * dt;
+    // Anti-roll bar stiffness (64) + heavy commercial damping (9.2)
+    this.rollVel += ((targetRoll - this.bodyRoll) * 64.0 - this.rollVel * 9.2) * dt;
     this.bodyRoll += this.rollVel * dt;
 
-    this.pitchVel += ((targetPitch - this.bodyPitch) * 62.0 - this.pitchVel * 9.0) * dt;
+    this.pitchVel += ((targetPitch - this.bodyPitch) * 58.0 - this.pitchVel * 8.6) * dt;
     this.bodyPitch += this.pitchVel * dt;
 
-    this.headingOffset = THREE.MathUtils.lerp(this.headingOffset, -this.steerSmooth * 0.16 * speedFactor, Math.min(1, dt * 7));
+    this.headingOffset = THREE.MathUtils.lerp(
+      this.headingOffset,
+      -this.steerSmooth * 0.14 * moveFactor - this.slipAngle,
+      Math.min(1, dt * 7)
+    );
 
-    // Suspension bounce spring + rough dirt washboard vibration
+    // Suspension bounce spring + rough dirt washboard vibration + cargo sag
+    const cargoSag = -Math.max(0, 24 - this.spilledCans) * 0.0018;
     const bumpNoise =
-      (Math.sin(this.u * 950) * 0.6 + Math.sin(this.u * 2300) * 0.4) * surfaceRoughness * 0.42 * speedFactor;
-    this.suspensionVel += (-52.0 * this.suspensionY - 7.8 * this.suspensionVel + bumpNoise * 14) * dt;
+      (Math.sin(this.u * 950) * 0.6 + Math.sin(this.u * 2300) * 0.4) * surfaceRoughness * 0.45 * moveFactor;
+    this.suspensionVel += (-48.0 * (this.suspensionY - cargoSag) - 7.4 * this.suspensionVel + bumpNoise * 14) * dt;
     this.suspensionY += this.suspensionVel * dt;
-    this.suspensionY = THREE.MathUtils.clamp(this.suspensionY, -0.18, 0.35);
+    this.suspensionY = THREE.MathUtils.clamp(this.suspensionY, -0.18, 0.36);
 
-    // Progressive Karachi Dust (Zone 1) & Malir Canal Mud Splash (Zone 2) Weathering!
     if (this.truck.weatherUniforms && this.speed > 3) {
       const wu = this.truck.weatherUniforms;
       if (f.zone.id === 'FARMS_DIRT' || offRoad) {
@@ -294,7 +476,6 @@ export class PlayerController {
       }
     }
 
-    // Sharp high-speed turns pop a couple of milk can lids!
     if (Math.abs(steer) > 0.8 && this.speed > 18 && Math.random() < dt * 2.5) {
       this.popLids(1.2);
     }
@@ -313,13 +494,13 @@ export class PlayerController {
     this.truck.root.quaternion.setFromRotationMatrix(m);
     this.truck.root.rotateY(this.headingOffset);
 
-    // Apply spring-damper suspension bounce + cornering body roll + throttle/brake pitch
-    const dirtVibe = roughness > 0.5 && this.speed > 5 ? Math.sin(this.rattlePhase * 2.4) * 0.008 : 0;
-    this.truck.bodyPivot.position.y = Math.max(-0.04, this.suspensionY + dirtVibe);
-    this.truck.bodyPivot.rotation.z = this.bodyRoll;
+    // Apply spring-damper suspension bounce + cornering body roll + throttle/brake pitch + rollover wreck tilt!
+    const dirtVibe = roughness > 0.5 && Math.abs(this.speed) > 4 ? Math.sin(this.rattlePhase * 2.4) * 0.009 : 0;
+    const damageTilt = this.healthDamageEnabled && this.health < 35 ? 0.045 : 0;
+    this.truck.bodyPivot.position.y = Math.max(-0.05, this.suspensionY + dirtVibe + this.rolloverHop);
+    this.truck.bodyPivot.rotation.z = this.bodyRoll + this.rolloverAngle + damageTilt;
     this.truck.bodyPivot.rotation.x = this.bodyPitch;
 
-    // Ground-distance-synced wheel spin (angle += (speed * dt) / wheelRadius) + decoupled front steer + vertical wheel-hop!
     const { fl, fr, rl, rr } = this.truck.wheels;
     const pivots = this.truck.steerPivots || {};
     const wheelList = [
@@ -334,15 +515,14 @@ export class PlayerController {
       const radius = w.userData.radius || 0.42;
       w.rotation.x += spinSign * ((this.speed * dt) / radius);
       if (holder && holder.userData.baseY !== undefined) {
-        const hopAmp = Math.min(0.065, Math.abs(this.speed) * 0.0018 * roughness);
+        const hopAmp = Math.min(0.068, Math.abs(this.speed) * 0.0019 * roughness);
         const hop = Math.max(0, Math.sin(this.rattlePhase * 1.9 + phase)) * hopAmp;
         holder.position.y = holder.userData.baseY + hop;
       }
     }
-    if (pivots.fl) pivots.fl.rotation.y = -steer * 0.36;
-    if (pivots.fr) pivots.fr.rotation.y = -steer * 0.36;
+    if (pivots.fl) pivots.fl.rotation.y = -steer * 0.38;
+    if (pivots.fr) pivots.fr.rotation.y = -steer * 0.38;
 
-    // Gentle high-frequency jiggle on all 24 individual silver milk cans in the rear cage
     this.rattlePhase += dt * (9 + Math.abs(this.speed) * 0.85);
     const amp = Math.min(0.036, Math.abs(this.speed) * 0.0008 * (0.55 + roughness));
     for (let i = 0; i < this.truck.cans.length; i++) {
@@ -350,7 +530,6 @@ export class PlayerController {
       c.position.y = c.userData.baseY + Math.abs(Math.sin(this.rattlePhase + i * 0.85)) * amp;
     }
 
-    // Animate popping milk can lids with gravity
     for (const lid of this.truck.lids) {
       if (lid.userData.popVel !== undefined) {
         lid.position.y += lid.userData.popVel * dt;
@@ -364,6 +543,6 @@ export class PlayerController {
   }
 
   get speedKmh() {
-    return Math.round(Math.max(0, this.speed) * 3.6);
+    return Math.round(Math.abs(this.speed) * 3.6);
   }
 }
