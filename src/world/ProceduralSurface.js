@@ -610,26 +610,36 @@ export function enhanceTerrainMaterial(mat) {
         #if defined( USE_COLOR )
           zWeights = vColor.rgb;
         #endif
-        float fbmA = pFbm(vProcWPos.xz * 0.045);
-        float fbmB = pFbm(vProcWPos.xz * 0.24);
-        float cellW = pWorley(vProcWPos.xz * 0.9);
+        float fbmA = pFbm(vProcWPos.xz * 0.042);
+        float fbmB = pFbm(vProcWPos.xz * 0.22);
+        float fbmMicro = pNoise(vProcWPos.xz * 2.4);
+        float cellW = pWorley(vProcWPos.xz * 0.78);
 
-        // Zone 1: Sun-baked Karachi ochre dirt + outer dry grass scrub patches
-        vec3 ruralDirt = mix(vec3(0.549, 0.427, 0.286), vec3(0.725, 0.596, 0.439), fbmA);
-        float grassPatch = smoothstep(0.56, 0.78, fbmA * 0.7 + fbmB * 0.3) * smoothstep(0.25, 0.75, cellW);
-        vec3 dryGrass = vec3(0.42, 0.43, 0.23);
-        vec3 zone1Col = mix(ruralDirt, dryGrass, grassPatch * 0.58);
+        // Wind-carved Sindh desert sand ripples + rugged hillside limestone/sandstone strata!
+        float rippleWave = sin(vProcWPos.x * 1.35 + vProcWPos.z * 0.55 + fbmA * 4.5) * 0.5 + 0.5;
+        float slopeSteep = clamp(1.0 - abs(vProcWNorm.y), 0.0, 1.0);
+        float strata = sin(vProcWPos.y * 2.8 + fbmA * 3.0) * 0.5 + 0.5;
 
-        // Zone 2: Dark damp silt & wet mud banks (#5c4a38 -> #3d3124)
-        vec3 zone2Col = mix(vec3(0.239, 0.192, 0.141), vec3(0.361, 0.290, 0.220), fbmA * 0.7 + cellW * 0.3);
+        // Zone 1: Sculpted sun-baked Karachi ochre dunes + dry olive-gold scrub patches + rocky hill ledges
+        vec3 ruralDirt = mix(vec3(0.50, 0.38, 0.25), vec3(0.76, 0.62, 0.44), fbmA * 0.78 + rippleWave * 0.22);
+        vec3 rockyCliff = mix(vec3(0.44, 0.36, 0.28), vec3(0.62, 0.51, 0.39), strata * 0.6 + cellW * 0.4);
+        ruralDirt = mix(ruralDirt, rockyCliff, smoothstep(0.08, 0.32, slopeSteep) * 0.75);
+        float grassPatch = smoothstep(0.48, 0.74, fbmA * 0.65 + fbmB * 0.35) * smoothstep(0.22, 0.75, cellW);
+        vec3 dryGrass = mix(vec3(0.36, 0.40, 0.20), vec3(0.50, 0.46, 0.25), fbmB);
+        vec3 zone1Col = mix(ruralDirt, dryGrass, grassPatch * 0.68);
 
-        // Zone 3: Dusty Karachi sandy urban earth + dry rubble
-        vec3 zone3Col = mix(vec3(0.50, 0.44, 0.36), vec3(0.68, 0.59, 0.46), fbmB);
+        // Zone 2: Dark damp silt & wet mud banks (#5c4a38 -> #3d3124) with reed-edge olive tint
+        vec3 zone2Col = mix(vec3(0.22, 0.18, 0.13), vec3(0.38, 0.31, 0.23), fbmA * 0.65 + cellW * 0.35);
+        zone2Col = mix(zone2Col, vec3(0.28, 0.33, 0.18), smoothstep(0.58, 0.82, fbmB) * 0.38);
+
+        // Zone 3: Dusty Karachi sandy urban earth + dry limestone rubble
+        vec3 zone3Col = mix(vec3(0.46, 0.40, 0.32), vec3(0.70, 0.60, 0.46), fbmB * 0.7 + rippleWave * 0.3);
 
         float wSum = max(0.001, zWeights.r + zWeights.g + zWeights.b);
         vec3 terrainTint = (zone1Col * zWeights.r + zone2Col * zWeights.g + zone3Col * zWeights.b) / wSum;
-        diffuseColor.rgb = mix(diffuseColor.rgb, terrainTint, 0.68);
-        diffuseColor.rgb *= (0.90 + fbmB * 0.20);`
+        diffuseColor.rgb = mix(diffuseColor.rgb, terrainTint, 0.74);
+        // Crisp high-frequency micro-grit + subtle sand-ripple light modulation so hills never look flat!
+        diffuseColor.rgb *= (0.86 + fbmB * 0.18 + (fbmMicro - 0.5) * 0.10 + (rippleWave - 0.5) * 0.06);`
       )
       .replace(
         '#include <dithering_fragment>',

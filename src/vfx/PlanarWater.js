@@ -74,19 +74,23 @@ const KARACHI_PLANAR_WATER_SHADER = {
       return mix(mix(a, b, f.x), mix(c, d, f.x), f.y);
     }
 
-    // Dual-octave scrolling monsoon wind-ripple heightfield
+    // 3-octave scrolling monsoon wind-ripple + fine capillary shimmer heightfield
     float rippleHeight(vec2 p, float t) {
       // Octave 1: broad slow wind swell across the flooded canal
       vec2 p1 = p * 0.42 + vec2(t * 0.48, -t * 0.34);
-      float w1 = sin(p1.x * 2.1 + cos(p1.y * 1.7 + t * 0.6)) * 0.55;
-      w1 += (vnoise(p1 * 1.45) - 0.5) * 0.75;
+      float w1 = sin(p1.x * 2.1 + cos(p1.y * 1.7 + t * 0.6)) * 0.52;
+      w1 += (vnoise(p1 * 1.45) - 0.5) * 0.72;
 
-      // Octave 2: crisp fine capillary wind ripples crossing at an angle
-      vec2 p2 = p * 1.35 + vec2(-t * 0.92, t * 0.78);
-      float w2 = sin(p2.y * 3.4 - p2.x * 1.9 + t * 1.4) * 0.28;
-      w2 += (vnoise(p2 * 2.1) - 0.5) * 0.42;
+      // Octave 2: crisp medium wind ripples crossing at an angle
+      vec2 p2 = p * 1.45 + vec2(-t * 0.95, t * 0.82);
+      float w2 = sin(p2.y * 3.6 - p2.x * 2.1 + t * 1.6) * 0.30;
+      w2 += (vnoise(p2 * 2.2) - 0.5) * 0.44;
 
-      return w1 * 0.62 + w2 * 0.38;
+      // Octave 3: fine dancing capillary micro-ripples that break up flat mirror look & catch sun glints!
+      vec2 p3 = p * 3.8 + vec2(t * 1.45, t * 1.12);
+      float w3 = (vnoise(p3) - 0.5) * 0.26;
+
+      return w1 * 0.54 + w2 * 0.32 + w3 * 0.14;
     }
 
     void main() {
@@ -97,63 +101,63 @@ const KARACHI_PLANAR_WATER_SHADER = {
       float depthFactor = vMeta.z;
 
       // Finite-difference ripple normal in world XZ
-      float eps = 0.14;
+      float eps = 0.11;
       vec2 wp = vWorldPos.xz;
       float hC = rippleHeight(wp, uTime);
       float hX = rippleHeight(wp + vec2(eps, 0.0), uTime);
       float hZ = rippleHeight(wp + vec2(0.0, eps), uTime);
-      float rippleAmp = mix(0.24, 0.16, roadMask);
+      float rippleAmp = mix(0.36, 0.25, roadMask);
       vec2 grad = vec2(hX - hC, hZ - hC) / eps;
       vec3 N = normalize(vec3(-grad.x * rippleAmp, 1.0, -grad.y * rippleAmp));
 
-      // Projective planar mirror sampling with perspective-correct ripple distortion
+      // Projective planar mirror sampling with lively wind-ripple distortion
       vec4 projUv = vUv;
-      float distort = mix(0.026, 0.015, roadMask) * projUv.w;
+      float distort = mix(0.036, 0.024, roadMask) * projUv.w;
       projUv.x += N.x * distort;
-      projUv.y += N.z * distort * 0.85;
+      projUv.y += N.z * distort * 0.88;
 
       // Clamp projected coords softly to prevent edge bleed artifacts
       vec2 sampleUv = clamp(projUv.xy / max(projUv.w, 0.0001), 0.003, 0.997);
       vec3 reflColor = texture2D(tDiffuse, sampleUv).rgb;
 
       // Physical Schlick Fresnel:
-      // Grazing angle ahead of truck -> razor-sharp mirror reflection
-      // Steep angle right under wheels -> translucent so submerged muddy ruts remain visible!
+      // Grazing angle ahead -> shimmering mirror reflection; steep angle under wheels -> muddy wet road visible!
       vec3 V = normalize(cameraPosition - vWorldPos + vec3(0.00001));
       float NdotV = clamp(dot(N, V), 0.0, 1.0);
-      float fresnel = 0.10 + 0.90 * pow(max(1.0 - NdotV, 0.0001), 3.4);
+      float fresnel = 0.12 + 0.88 * pow(max(1.0 - NdotV, 0.0001), 3.1);
 
       // Muddy brown-teal (#4f4b3c) tint strongest where tires enter/exit & along shallow banks
-      float mudNoise = vnoise(wp * 0.32 + vec2(2.4, -1.7));
-      float mudWeight = clamp(shoreEdge * 0.78 + (1.0 - depthFactor) * 0.55 + mudNoise * 0.22, 0.0, 1.0);
+      float mudNoise = vnoise(wp * 0.28 + vec2(2.4, -1.7));
+      float mudWeight = clamp(shoreEdge * 0.78 + (1.0 - depthFactor) * 0.58 + mudNoise * 0.26, 0.0, 1.0);
       vec3 waterBody = mix(uDeepTint, uMudTint, mudWeight);
 
-      // Blend crisp planar reflection with muddy canal body via Fresnel
-      float reflStrength = clamp(fresnel * mix(0.95, 0.76, shoreEdge * 0.65), 0.18, 0.94);
-      vec3 finalColor = mix(waterBody, reflColor * mix(vec3(1.0), color, 0.18), reflStrength);
+      // Blend shimmering planar reflection with muddy canal body via Fresnel
+      float reflStrength = clamp(fresnel * mix(0.90, 0.70, shoreEdge * 0.65), 0.16, 0.88);
+      vec3 finalColor = mix(waterBody, reflColor * mix(vec3(1.0), color, 0.20), reflStrength);
 
-      // Golden-hour sun specular shimmer across wind-rippled crests
+      // Dual-lobe Golden-Hour Sun Glitter (broad sunset path + crisp sparkling diamond highlights on wave crests!)
       vec3 L = normalize(uSunDir);
       vec3 H = normalize(L + V);
-      float spec = pow(max(dot(N, H), 0.0001), 110.0) * (0.65 + 0.45 * fresnel);
-      finalColor += vec3(1.0, 0.84, 0.54) * spec * 1.15;
+      float ndh = max(dot(N, H), 0.0001);
+      float specBroad = pow(ndh, 54.0) * 0.45;
+      float specSparkle = pow(ndh, 280.0) * 2.45;
+      finalColor += vec3(1.0, 0.85, 0.52) * (specBroad + specSparkle) * (0.55 + 0.55 * fresnel);
 
       // Subtle golden shoreline silt foam where tires churn into/out of the flooded dip
-      float foam = smoothstep(0.55, 0.95, shoreEdge) * smoothstep(0.45, 0.85, mudNoise);
-      finalColor = mix(finalColor, uMudTint * 1.32, foam * 0.28);
+      float foam = smoothstep(0.50, 0.94, shoreEdge) * smoothstep(0.42, 0.84, mudNoise);
+      finalColor = mix(finalColor, uMudTint * 1.38, foam * 0.34);
 
       // Exponential distance fog matching Karachi golden haze
       float fogFactor = 1.0 - exp(-uFogDensity * uFogDensity * vFogDepth * vFogDepth);
       finalColor = mix(finalColor, uFogColor, clamp(fogFactor, 0.0, 1.0));
 
-      // Steep-angle transparency over submerged roadbed so dual-tire ruts show clearly right under wheels,
-      // ramping smoothly to crisp mirror opacity ahead and softly feathering to 0 at dry entry/exit shorelines
-      float baseRoadAlpha = mix(0.42, 0.92, fresnel);
-      float baseCanalAlpha = mix(0.76, 0.96, fresnel);
+      // Steep-angle transparency over submerged roadbed with subtle puddle depth breakup
+      float baseRoadAlpha = mix(0.36, 0.88, fresnel);
+      float baseCanalAlpha = mix(0.74, 0.95, fresnel);
       float alpha = mix(baseCanalAlpha, baseRoadAlpha, roadMask);
-      alpha *= smoothstep(0.0, 0.22, depthFactor);
+      alpha *= smoothstep(0.0, 0.24, depthFactor);
 
-      gl_FragColor = vec4(finalColor, clamp(alpha, 0.0, 0.96));
+      gl_FragColor = vec4(finalColor, clamp(alpha, 0.0, 0.94));
 
       #include <tonemapping_fragment>
       #include <colorspace_fragment>
@@ -272,7 +276,7 @@ export class PlanarWater {
     geo.setIndex(indices);
     geo.computeVertexNormals();
 
-    const rtRes = this.isMobile ? 384 : 512;
+    const rtRes = this.isMobile ? 384 : 768;
     this.reflector = new Reflector(geo, {
       clipBias: 0.004,
       textureWidth: rtRes,

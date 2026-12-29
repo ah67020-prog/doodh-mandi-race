@@ -22,29 +22,29 @@ export const TIME_PRESETS = {
   GOLDEN_HOUR: {
     id: 'GOLDEN_HOUR',
     label: 'Golden Hour',
-    skyHorizon: '#f2b97e',
-    skyMid: '#d9c5a8',
-    skyZenith: '#5c8ec4',
-    sunDir: [0.42, 0.31, -0.85], // ~18 deg late-afternoon golden sun
-    sunDiscColor: '#fff1cc',
-    mieColor: '#ffbe66',
-    mieStrength: 1.05,
-    dustBandColor: '#f2be86',
-    dustBandStrength: 0.62,
+    skyHorizon: '#f5be82',
+    skyMid: '#d6bc9d',
+    skyZenith: '#3c74b8',
+    sunDir: [0.68, 0.36, -0.63], // Dramatic 3/4 cross-key golden sun -> lights up truck side, gold arches & milk cans!
+    sunDiscColor: '#fff4d4',
+    mieColor: '#ffba5c',
+    mieStrength: 1.15,
+    dustBandColor: '#f2ba7e',
+    dustBandStrength: 0.58,
     starVisibility: 0.0,
-    fogColor: '#dca56e',
-    fogDensity: 0.0023,
-    sunLightColor: '#ffd08a',
-    sunLightIntensity: 2.55,
-    hemiSky: '#ffe0b5',
-    hemiGround: '#4a3520',
-    hemiIntensity: 0.52,
-    fillColor: '#7eaee6',
-    fillIntensity: 0.28,
-    rimColor: '#ffbf5e',
-    rimStrength: 0.85,
-    exposure: 0.96,
-    headlightOpacity: 0.16,
+    fogColor: '#dfa66e',
+    fogDensity: 0.0020,
+    sunLightColor: '#ffd494',
+    sunLightIntensity: 3.15,
+    hemiSky: '#ffefd6',
+    hemiGround: '#7a5b3e',
+    hemiIntensity: 0.88,
+    fillColor: '#ffe0b2',
+    fillIntensity: 0.92,
+    rimColor: '#ffbe58',
+    rimStrength: 0.92,
+    exposure: 1.08,
+    headlightOpacity: 0.22,
   },
   KARACHI_NOON: {
     id: 'KARACHI_NOON',
@@ -171,13 +171,36 @@ const SKY_DOME_FRAG = /* glsl */ `
     float sunAzimuthBoost = 0.55 + 0.45 * clamp(cosTheta, 0.0, 1.0);
     sky = mix(sky, uDustBandColor, clamp(dustBand * sunAzimuthBoost * 0.72, 0.0, 0.85));
 
-    // Subtle wispy high-altitude coastal cirrus / dust streaks
-    if (dir.y > 0.03) {
-      vec2 cloudUv = dir.xz / (dir.y + 0.18) * 1.15;
-      float wisp = noise2(cloudUv * 1.4) * 0.65 + noise2(cloudUv * 3.3 + vec2(4.2, 1.7)) * 0.35;
-      float cloudMask = smoothstep(0.56, 0.86, wisp) * smoothstep(0.03, 0.22, dir.y) * (1.0 - smoothstep(0.55, 0.92, dir.y));
-      vec3 cloudCol = mix(uMidSkyColor * 1.06, uMieColor * 1.15, clamp(cosTheta * 0.5 + 0.5, 0.0, 1.0));
-      sky = mix(sky, cloudCol, cloudMask * 0.28);
+    // Dramatic multi-layered golden-hour coastal clouds (sunlit amber undersides + cool slate tops!)
+    if (dir.y > 0.025) {
+      vec2 cloudUv = dir.xz / (dir.y + 0.16) * 0.95;
+      float c1 = noise2(cloudUv * 1.15);
+      float c2 = noise2(cloudUv * 2.55 + vec2(3.7, 1.4));
+      float c3 = noise2(cloudUv * 5.20 - vec2(1.9, 4.3));
+      float cloudField = c1 * 0.54 + c2 * 0.31 + c3 * 0.15;
+      float cloudMask = smoothstep(0.49, 0.80, cloudField)
+        * smoothstep(0.03, 0.18, dir.y)
+        * (1.0 - smoothstep(0.58, 0.94, dir.y));
+      // Sunlit golden rim on cloud edges facing the sun, deeper atmospheric body on thick cores
+      float coreShade = smoothstep(0.54, 0.82, cloudField);
+      vec3 cloudRimCol = mix(uMidSkyColor * 1.12, uMieColor * 1.38, pow(clamp(cosTheta * 0.5 + 0.5, 0.0, 1.0), 1.4));
+      vec3 cloudCoreCol = mix(uZenithColor * 0.88, uHorizonColor * 0.92, 0.45);
+      vec3 cloudCol = mix(cloudRimCol, cloudCoreCol, coreShade * 0.55);
+      sky = mix(sky, cloudCol, cloudMask * 0.56);
+    }
+
+    // Subtle distant Karachi desert ridge & hazy skyline silhouette along the horizon (0 extra draw calls!)
+    if (dir.y > -0.01 && dir.y < 0.055) {
+      float az = atan(dir.x, -dir.z);
+      float ridgeH = 0.012 + 0.014 * noise2(vec2(az * 4.5, 1.2)) + 0.006 * noise2(vec2(az * 13.0, 3.7));
+      // Distant Karachi city towers/minarets clustered ahead toward the Mandi (-Z azimuth)
+      float cityMask = smoothstep(0.45, 0.92, cos(az));
+      float towerCell = floor(az * 58.0);
+      float towerH = step(0.62, noise2(vec2(towerCell, 7.1))) * (0.012 + 0.022 * noise2(vec2(towerCell, 13.4))) * cityMask;
+      float silH = max(ridgeH, towerH);
+      float silMask = (1.0 - smoothstep(silH - 0.003, silH + 0.003, dir.y)) * smoothstep(-0.008, 0.002, dir.y);
+      vec3 silCol = mix(uDustBandColor * 0.52, uHorizonColor * 0.68, clamp(cosTheta * 0.5 + 0.5, 0.0, 1.0));
+      sky = mix(sky, silCol, silMask * 0.62);
     }
 
     // 3. Mie forward-scattering golden solar aureole + crisp glowing sun disc

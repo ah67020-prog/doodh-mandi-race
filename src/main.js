@@ -1206,12 +1206,13 @@ function animate() {
         camTarget.copy(player.worldPos).addScaledVector(player.tangent, 22);
         engine.camera.lookAt(camTarget);
       } else {
-        // Default: Dynamic Rally Chase Camera
+        // Default: Dynamic AAA Arcade Rally Chase Camera (FOV rush + turbo pull-back + subtle corner banking!)
+        const fwdSpd = Math.max(0, player.speed);
         const targetFov =
-          (isPortrait ? 68 : 56) +
-          Math.min(11, player.speed * 0.30) +
-          over100 * 5.5 +
-          (player.isBoosting ? 6.0 : 0);
+          (isPortrait ? 68 : 57) +
+          Math.min(12, fwdSpd * 0.32) +
+          over100 * 6.0 +
+          (player.isBoosting ? 7.5 : 0);
         engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, targetFov, Math.min(1, dt * 6));
         engine.camera.updateProjectionMatrix();
 
@@ -1223,15 +1224,15 @@ function animate() {
 
         const inDirtRough = frameNow.zone.id === 'FARMS_DIRT' || Math.abs(player.lateral) > frameNow.roadHalfWidth - 0.6;
         const shakeMag =
-          (player.speed / 32) * (inDirtRough ? 0.06 : 0.02) +
+          (Math.abs(player.speed) / 32) * (inDirtRough ? 0.055 : 0.018) +
           Math.min(0.14, Math.abs(player.suspensionVel || 0) * 0.022) +
           (player.hitShakeTimer > 0 ? player.hitShakeTimer * 0.55 : 0) +
-          (player.isBoosting ? 0.035 : 0);
+          (player.isBoosting ? 0.04 : 0);
         const shakeX = Math.sin(now * 0.043) * shakeMag;
         const shakeY = Math.cos(now * 0.057) * shakeMag * 0.78;
 
-        const backDist = isPortrait ? 9.2 : 7.85;
-        const camH = isPortrait ? 3.55 : 3.05;
+        const backDist = (isPortrait ? 9.2 : 7.85) + (player.isBoosting ? 0.55 : 0);
+        const camH = isPortrait ? 3.55 : 3.02;
 
         camDesired
           .copy(player.worldPos)
@@ -1246,6 +1247,8 @@ function animate() {
           .addScaledVector(frameNow.right, camYawLag * 0.35)
           .add(new THREE.Vector3(0, 1.88, 0));
         engine.camera.lookAt(camTarget);
+        // Subtle arcade camera horizon bank into high-speed turns!
+        engine.camera.rotateZ(THREE.MathUtils.clamp(-camYawLag * 0.016, -0.045, 0.045));
       }
 
       engine.updateSunAnchor(player.worldPos);
