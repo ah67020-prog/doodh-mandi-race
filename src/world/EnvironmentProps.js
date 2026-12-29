@@ -89,8 +89,8 @@ export class EnvironmentProps {
   }
 
   /**
-   * Distributes EVERY normalized Sketchfab building, nature tree/boulder & road detail prop
-   * cleanly across Zones 1, 2 & 3 (with grounded contact AO and zero road obstructions).
+   * Distributes verified Sketchfab buildings, lush nature trees & Pakistani spectators
+   * cleanly across Zones 1, 2 & 3 — grounded to exact track.getTerrainY(u, lat) with ZERO floating or clipping!
    */
   buildSketchfabWorldProps(sketchfab) {
     const placeSketchfab = (item, u, side, extraLat, extraYaw = 0, scale = 1.0, yOff = -0.04, isCanopy = false) => {
@@ -98,92 +98,83 @@ export class EnvironmentProps {
       const clone = item.scene.clone(true);
       const lat = side * (this.track.roadHalfWidth + extraLat);
       const p = f.pos.clone().addScaledVector(f.right, lat);
+      const groundY = this.track.getTerrainY(u, lat);
       const yaw = Math.atan2(f.tangent.x, f.tangent.z) + extraYaw;
-      clone.position.set(p.x, f.pos.y + yOff, p.z);
+      clone.position.set(p.x, groundY + yOff, p.z);
       clone.rotation.y = yaw;
       clone.scale.setScalar(scale);
       this.group.add(clone);
       if (isCanopy) {
-        this.addCanopyAO(p.x, f.pos.y, p.z, scale * 1.15);
+        this.addCanopyAO(p.x, groundY, p.z, scale * 1.15);
       } else {
-        this.addRectAO(p.x, f.pos.y, p.z, yaw, (item.width || 4) * scale * 1.15, (item.length || 4) * scale * 1.15);
+        this.addRectAO(p.x, groundY, p.z, yaw, (item.width || 4) * scale * 1.1, (item.length || 4) * scale * 1.1);
       }
     };
 
-    // A. PROP_NATURE (African Olive, Big Old Tree, Rally Hero Tree, Dirt Bank Boulder) across Zones 1 & 2
-    const natureItems = sketchfab.byCategory.PROP_NATURE || [];
+    // A. PROP_NATURE (Verified full-canopy Big Old Tree & Rally Hero Tree) grounded cleanly on Zone 1 & Zone 2 hills!
+    const natureItems = (sketchfab.byCategory.PROP_NATURE || []).filter((it) => !it.file.includes('boulder') && !it.file.includes('olive'));
     natureItems.forEach((item, idx) => {
-      const isBoulder = item.file.includes('boulder');
-      const spots = isBoulder
-        ? [
-            { u: 0.048, side: -1, lat: 8.6 },
-            { u: 0.145, side: 1, lat: 10.2 },
-            { u: 0.34, side: -1, lat: 9.8 },
-            { u: 0.44, side: 1, lat: 13.5 },
-            { u: 0.56, side: -1, lat: 13.2 },
-          ]
-        : [
-            { u: 0.036 + idx * 0.022, side: idx % 2 === 0 ? -1 : 1, lat: 9.2 },
-            { u: 0.12 + idx * 0.028, side: idx % 2 === 0 ? 1 : -1, lat: 10.4 },
-            { u: 0.25 + idx * 0.025, side: idx % 2 === 0 ? -1 : 1, lat: 11.0 },
-            { u: 0.41 + idx * 0.035, side: idx % 2 === 0 ? 1 : -1, lat: 14.5 },
-            { u: 0.54 + idx * 0.020, side: idx % 2 === 0 ? -1 : 1, lat: 14.2 },
-          ];
+      const spots = [
+        { u: 0.042 + idx * 0.032, side: idx % 2 === 0 ? -1 : 1, lat: 11.5 },
+        { u: 0.135 + idx * 0.034, side: idx % 2 === 0 ? 1 : -1, lat: 12.8 },
+        { u: 0.255 + idx * 0.030, side: idx % 2 === 0 ? -1 : 1, lat: 13.0 },
+        { u: 0.365 + idx * 0.020, side: idx % 2 === 0 ? 1 : -1, lat: 14.2 },
+        { u: 0.605 + idx * 0.020, side: idx % 2 === 0 ? -1 : 1, lat: 15.0 },
+      ];
       for (const s of spots) {
-        placeSketchfab(item, s.u, s.side, s.lat, s.u * 40 + idx, 1.0, -0.06, !isBoulder);
+        placeSketchfab(item, s.u, s.side, s.lat, s.u * 40 + idx, 0.92, -0.10, true);
       }
     });
 
-    // B. PROP_BUILDING_SHOP (Desert Mud House, Townhouse & 3 Urban Bazaar Buildings) across Zones 1 & 3
+    // B. PROP_BUILDING_SHOP (Desert Mud House, Townhouse & 3 Urban Bazaar Buildings) — facing road cleanly, zero overlap!
     const buildingItems = sketchfab.byCategory.PROP_BUILDING_SHOP || [];
     buildingItems.forEach((item, idx) => {
-      const isRural = item.file.includes('mud') || item.file.includes('townhouse');
-      const extraLat = Math.max(10.5, (item.width || 6) * 0.5 + 7.2);
+      const isMud = item.file.includes('mud');
+      const isTown = item.file.includes('townhouse');
+      const depth = Math.max(item.width || 6, item.length || 6);
+      const extraLat = Math.max(13.5, depth * 0.5 + 8.5);
 
-      // Ensure early Zone 1 village + dense Zone 3 Karachi Bazaar showcase ALL 5 Sketchfab buildings!
-      if (isRural) {
+      if (isMud) {
+        // Rural mud-brick village houses safely set back along Zone 1 Cattle Colony!
         for (const [u, side] of [
-          [0.045 + idx * 0.035, -1],
-          [0.16 + idx * 0.04, 1],
-          [0.29 + idx * 0.03, -1],
-          [0.66 + idx * 0.04, 1],
+          [0.095, -1],
+          [0.195, 1],
+          [0.315, -1],
         ]) {
-          placeSketchfab(item, u, side, extraLat, side > 0 ? -Math.PI / 2 : Math.PI / 2, 1.0, -0.05, false);
+          // Mud house front faces -Z -> rotate +/-PI/2 to face inward toward the road
+          placeSketchfab(item, u, side, extraLat, side > 0 ? Math.PI / 2 : -Math.PI / 2, 1.0, -0.08, false);
+        }
+      } else if (isTown) {
+        for (const [u, side] of [
+          [0.642, 1],
+          [0.755, -1],
+          [0.885, 1],
+        ]) {
+          placeSketchfab(item, u, side, 15.2, side > 0 ? Math.PI / 2 : -Math.PI / 2, 1.0, -0.08, false);
         }
       } else {
-        // Urban Bazaar buildings: 1 early roadside outpost + full Zone 3 Karachi Bazaar skyline!
+        // 3 Urban Karachi Bazaar multi-story buildings cleanly placed behind Zone 3 street shops!
+        const offsetIdx = Math.max(0, idx - 2);
         for (const [u, side] of [
-          [0.075 + (idx - 2) * 0.028, idx % 2 === 0 ? 1 : -1],
-          [0.645 + (idx - 2) * 0.028, -1],
-          [0.735 + (idx - 2) * 0.028, 1],
-          [0.835 + (idx - 2) * 0.026, -1],
-          [0.925 + (idx - 2) * 0.015, 1],
+          [0.660 + offsetIdx * 0.032, -1],
+          [0.768 + offsetIdx * 0.030, 1],
+          [0.875 + offsetIdx * 0.025, -1],
         ]) {
-          placeSketchfab(item, Math.min(0.97, u), side, extraLat, side > 0 ? -Math.PI / 2 : Math.PI / 2, 1.0, -0.05, false);
+          placeSketchfab(item, Math.min(0.96, u), side, 16.5, side > 0 ? Math.PI / 2 : -Math.PI / 2, 1.0, -0.08, false);
         }
       }
     });
 
-    // C. PROP_ROAD_DETAIL (Pakistani Spectator Character, Cobble Pad, Highway Apron Prop)
+    // C. PROP_ROAD_DETAIL (Real Pakistani Spectators cheering safely behind the road shoulder!)
     const detailItems = sketchfab.byCategory.PROP_ROAD_DETAIL || [];
     detailItems.forEach((item) => {
       if (item.file.includes('spectator')) {
-        // Pakistani locals cheering along the dairy road, canal banks & Chai Dhabas!
         for (const [u, side] of [
-          [0.030, -1], [0.046, 1], [0.072, -1], [0.11, 1],
-          [0.42, -1], [0.57, 1], [0.65, -1], [0.76, 1], [0.89, -1],
+          [0.032, -1], [0.052, 1], [0.088, -1], [0.145, 1],
+          [0.375, -1], [0.625, 1], [0.685, -1], [0.785, 1], [0.905, -1],
         ]) {
-          placeSketchfab(item, u, side, 3.6, side > 0 ? -Math.PI / 2 : Math.PI / 2, 1.0, 0.0, false);
-        }
-      } else if (item.file.includes('cobble')) {
-        // Roadside bazaar courtyard cobble aprons (safely off the asphalt lanes)
-        for (const [u, side] of [[0.062, -1], [0.65, 1], [0.77, -1], [0.88, 1]]) {
-          placeSketchfab(item, u, side, 6.8, 0, 1.0, 0.03, false);
-        }
-      } else {
-        // Highway roadside pullout apron props
-        for (const [u, side] of [[0.095, -1], [0.68, -1], [0.84, 1]]) {
-          placeSketchfab(item, u, side, 12.5, 0, 0.85, 0.02, false);
+          // Spectator faces -Z -> rotate +/-PI/2 so they face inward watching the passing Mazdas!
+          placeSketchfab(item, u, side, 3.8, side > 0 ? Math.PI / 2 : -Math.PI / 2, 1.0, -0.02, false);
         }
       }
     });
@@ -251,25 +242,26 @@ export class EnvironmentProps {
   buildZone1DairyFarms(barraTemplate) {
     const dummy = new THREE.Object3D();
 
-    // Place 1 Hero real F:\Blender Barra Farm compound near Cattle Colony start (keeps draw calls lean!)
+    // Place 1 Hero real F:\Blender Barra Farm compound near Cattle Colony start (grounded cleanly on terrain!)
     if (barraTemplate) {
       const heroSpots = [{ u: 0.06, side: 1 }];
       for (const hs of heroSpots) {
         const f = this.track.getFrameAt(hs.u);
         const obj = barraTemplate.clone(true);
-        const p = f.pos.clone().addScaledVector(f.right, hs.side * (this.track.roadHalfWidth + 14.5));
+        const lat = hs.side * (this.track.roadHalfWidth + 15.5);
+        const p = f.pos.clone().addScaledVector(f.right, lat);
+        const gy = this.track.getTerrainY(hs.u, lat);
         const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (hs.side > 0 ? -Math.PI / 2 : Math.PI / 2);
-        obj.position.set(p.x, f.pos.y - 0.04, p.z);
+        obj.position.set(p.x, gy - 0.08, p.z);
         obj.rotation.y = yaw;
         obj.traverse((c) => {
           if (c.isMesh) {
-            const nl = (c.name || '').toLowerCase();
-            c.castShadow = nl.includes('wall') || nl.includes('roof') || nl.includes('buffalo') || nl.includes('cow');
+            c.castShadow = true;
             c.receiveShadow = true;
           }
         });
         this.group.add(obj);
-        this.addRectAO(p.x, f.pos.y, p.z, yaw, 20.0, 15.5);
+        this.addRectAO(p.x, gy, p.z, yaw, 16.0, 14.0);
       }
     }
 
@@ -279,38 +271,42 @@ export class EnvironmentProps {
     const boriSpots = [];
     const troughSpots = [];
 
-    for (let u = 0.035; u < ZONES.FARMS_DIRT.uEnd - 0.01; u += 0.046) {
+    for (let u = 0.035; u < ZONES.FARMS_DIRT.uEnd - 0.01; u += 0.048) {
       const side = Math.round(u * 100) % 2 === 0 ? 1 : -1;
       const f = this.track.getFrameAt(u);
       const yaw = Math.atan2(f.tangent.x, f.tangent.z);
-      const baseLat = side * (this.track.roadHalfWidth + 11.2);
+      const baseLat = side * (this.track.roadHalfWidth + 11.8);
       const baseP = f.pos.clone().addScaledVector(f.right, baseLat);
+      const baseGy = this.track.getTerrainY(u, baseLat);
+      baseP.y = baseGy;
 
-      // Skip overlap right on top of the 2 Hero Barra farms
-      if (barraTemplate && (Math.abs(u - 0.06) < 0.022 || Math.abs(u - 0.23) < 0.022)) continue;
+      // Skip overlap right on top of Hero Barra farm or Mud Houses
+      if (barraTemplate && Math.abs(u - 0.06) < 0.025) continue;
 
       wallSpots.push({ pos: baseP, yaw, side });
-      shedSpots.push({
-        pos: f.pos.clone().addScaledVector(f.right, baseLat + side * 2.2),
-        yaw,
-      });
-      this.addRectAO(baseP.x, f.pos.y, baseP.z, yaw, 13.0, 14.5);
+      const shedLat = baseLat + side * 2.2;
+      const shedP = f.pos.clone().addScaledVector(f.right, shedLat);
+      shedP.y = this.track.getTerrainY(u, shedLat);
+      shedSpots.push({ pos: shedP, yaw });
+      this.addRectAO(baseP.x, baseGy, baseP.z, yaw, 13.0, 14.5);
 
       // Concrete water trough (khurli) inside yard near fence
-      troughSpots.push({
-        pos: f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 6.8)),
-        yaw,
-      });
+      const troughLat = side * (this.track.roadHalfWidth + 7.2);
+      const troughP = f.pos.clone().addScaledVector(f.right, troughLat);
+      troughP.y = this.track.getTerrainY(u, troughLat);
+      troughSpots.push({ pos: troughP, yaw });
 
       // Pyramid stack of 6 plump golden silage/fodder boris beside the shed
-      const stackAnchor = f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 7.6))
+      const boriLat = side * (this.track.roadHalfWidth + 8.0);
+      const stackAnchor = f.pos.clone().addScaledVector(f.right, boriLat)
         .addScaledVector(f.tangent, 4.6);
+      const boriGy = this.track.getTerrainY(u, boriLat);
       for (let row = 0; row < 2; row++) {
         const count = row === 0 ? 4 : 2;
         for (let k = 0; k < count; k++) {
           const bx = stackAnchor.x + f.tangent.x * ((k - (count - 1) * 0.5) * 0.92);
           const bz = stackAnchor.z + f.tangent.z * ((k - (count - 1) * 0.5) * 0.92);
-          boriSpots.push({ x: bx, y: f.pos.y + 0.36 + row * 0.62, z: bz, yaw: yaw + (k % 2) * 0.12 });
+          boriSpots.push({ x: bx, y: boriGy + 0.34 + row * 0.62, z: bz, yaw: yaw + (k % 2) * 0.12 });
         }
       }
     }
@@ -440,19 +436,23 @@ export class EnvironmentProps {
   }
 
   buildRoadsideBuffaloHerds(realBuffalo = null, realCow = null) {
-    // Use real textured F:\Blender buffaloes & cows behind the wooden farm fences (capped cleanly for <100 DC!)
+    // Use real textured F:\Blender buffaloes & properly scaled adult cows behind the wooden farm fences!
     if (realBuffalo || realCow) {
-      for (let u = 0.05; u < 0.35; u += 0.068) {
+      for (let u = 0.048; u < 0.35; u += 0.062) {
         const side = Math.round(u * 100) % 2 === 0 ? -1 : 1;
         for (let k = 0; k < 2; k++) {
-          const tpl = k === 1 && realCow ? realCow : (realBuffalo || realCow);
-          const f = this.track.getFrameAt(u + k * 0.005);
-          const lat = side * (this.track.roadHalfWidth + 6.2 + k * 2.4);
+          const isCow = k === 1 && realCow;
+          const tpl = isCow ? realCow : (realBuffalo || realCow);
+          const uSpot = u + k * 0.005;
+          const f = this.track.getFrameAt(uSpot);
+          const lat = side * (this.track.roadHalfWidth + 6.4 + k * 2.4);
           const pos = f.pos.clone().addScaledVector(f.right, lat);
+          const gy = this.track.getTerrainY(uSpot, lat);
           const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (k === 0 ? -0.9 : 1.0);
           const animal = tpl.clone(true);
-          animal.position.set(pos.x, pos.y + 0.02, pos.z);
+          animal.position.set(pos.x, gy - 0.02, pos.z);
           animal.rotation.y = yaw;
+          if (isCow) animal.scale.setScalar(1.68); // Scale real_cow up from 0.84m calf size to realistic 1.42m adult cow!
           animal.traverse((c) => {
             if (c.isMesh) {
               c.castShadow = true;
@@ -460,7 +460,7 @@ export class EnvironmentProps {
             }
           });
           this.group.add(animal);
-          this.addRectAO(pos.x, pos.y, pos.z, yaw, 2.2, 3.0);
+          this.addRectAO(pos.x, gy, pos.z, yaw, 2.2, 3.0);
         }
       }
       return;
@@ -503,8 +503,11 @@ export class EnvironmentProps {
     for (let u = 0.025; u < 0.37; u += 0.006) {
       for (const side of [-1, 1]) {
         const f = this.track.getFrameAt(u);
+        const lat = side * (this.track.roadHalfWidth + 4.4);
+        const p = f.pos.clone().addScaledVector(f.right, lat);
+        p.y = this.track.getTerrainY(u, lat) - 0.04;
         spots.push({
-          pos: f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 4.4)),
+          pos: p,
           yaw: Math.atan2(f.tangent.x, f.tangent.z),
         });
       }
@@ -924,6 +927,7 @@ export class EnvironmentProps {
       const f = this.track.getFrameAt(u);
       const lat = this.track.roadHalfWidth + 3.55;
       const p = f.pos.clone().addScaledVector(f.right, lat);
+      p.y = this.track.getTerrainY(u, lat) - 0.05;
       const yaw = Math.atan2(f.tangent.x, f.tangent.z);
       poleData.push({ pos: p, yaw, right: f.right.clone() });
     }
@@ -1000,20 +1004,23 @@ export class EnvironmentProps {
     applyWindSwayMaterial(neemLeafMat, 0.22, 2.2);
 
     const neemSpots = [];
-    // Roadside Neem/Keekar trees along Zone 1 & distant hills
+    // Roadside Neem/Keekar trees along Zone 1 & distant hills — every trunk grounded to exact terrain Y!
     for (let u = 0.025; u < 0.62; u += 0.028) {
       const side = Math.round(u * 100) % 2 === 0 ? -1 : 1;
       const f = this.track.getFrameAt(u);
-      const lat = side * (this.track.roadHalfWidth + 7.2 + ((Math.round(u * 230)) % 3) * 1.4);
+      const lat = side * (this.track.roadHalfWidth + 7.6 + ((Math.round(u * 230)) % 3) * 1.4);
       const p = f.pos.clone().addScaledVector(f.right, lat);
+      const gy = this.track.getTerrainY(u, lat);
+      p.y = gy;
       const sc = 0.95 + ((u * 29) % 0.42);
       neemSpots.push({ pos: p, yaw: u * 47, scale: sc, tint: (Math.round(u * 100) % 2 === 0) ? 0xeef5d8 : 0xdbe6bd });
-      this.addCanopyAO(p.x, f.pos.y, p.z, sc);
+      this.addCanopyAO(p.x, gy, p.z, sc);
 
-      // Background valley trees
+      // Background valley trees grounded on undulating hills!
       for (const bSide of [-1, 1]) {
         const bLat = bSide * (24 + ((Math.round(u * 417) + (bSide > 0 ? 7 : 0)) % 22));
         const bp = f.pos.clone().addScaledVector(f.right, bLat);
+        bp.y = this.track.getTerrainY(u, bLat);
         neemSpots.push({ pos: bp, yaw: u * 93 + bSide, scale: 1.05 + ((u * 19) % 0.55), tint: 0xd9e0c0 });
       }
     }
@@ -1050,21 +1057,25 @@ export class EnvironmentProps {
     applyWindSwayMaterial(palmFrondMat, 0.34, 5.2);
 
     const palmSpots = [];
-    // Dense date palms lining Zone 2 Malir Canal banks + scattered palms in Zone 1 & Zone 3
+    // Dense date palms lining Zone 2 Malir Canal banks + scattered palms in Zone 1 & Zone 3 (grounded to exact terrain!)
     for (let u = 0.36; u < 0.65; u += 0.022) {
       for (const side of [-1, 1]) {
         const f = this.track.getFrameAt(u);
-        const lat = side * (this.track.roadHalfWidth + 10.5 + ((Math.round(u * 311) + side) % 5) * 2.1);
+        const lat = side * (this.track.roadHalfWidth + 11.5 + ((Math.round(u * 311) + side) % 5) * 2.1);
         const p = f.pos.clone().addScaledVector(f.right, lat);
+        const gy = this.track.getTerrainY(u, lat);
+        p.y = gy;
         const sc = 0.92 + ((u * 37) % 0.38);
         palmSpots.push({ pos: p, yaw: u * 61 + side, scale: sc });
-        this.addCanopyAO(p.x, f.pos.y, p.z, sc * 0.85);
+        this.addCanopyAO(p.x, gy, p.z, sc * 0.85);
       }
     }
     for (let u = 0.07; u < 0.94; u += 0.095) {
       const side = Math.round(u * 100) % 2 === 0 ? 1 : -1;
       const f = this.track.getFrameAt(u);
-      const p = f.pos.clone().addScaledVector(f.right, side * (this.track.roadHalfWidth + 19.5));
+      const lat = side * (this.track.roadHalfWidth + 19.5);
+      const p = f.pos.clone().addScaledVector(f.right, lat);
+      p.y = this.track.getTerrainY(u, lat);
       palmSpots.push({ pos: p, yaw: u * 73, scale: 1.05 });
     }
 
@@ -1100,6 +1111,7 @@ export class EnvironmentProps {
         const jitter = ((Math.sin(u * 913 + side * 7) * 0.5 + 0.5) * 4.2);
         const lat = side * (this.track.roadHalfWidth + 1.35 + jitter);
         const p = f.pos.clone().addScaledVector(f.right, lat);
+        p.y = this.track.getTerrainY(u, lat);
         grassSpots.push({
           pos: p,
           yaw: u * 180 + side,

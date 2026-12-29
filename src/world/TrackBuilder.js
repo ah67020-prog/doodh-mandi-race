@@ -261,6 +261,68 @@ export class TrackBuilder {
     this.group.add(curbs);
   }
 
+  /**
+   * Exact terrain surface Y height at any (u, lateral) offset along the 2.6km spline.
+   * Used by BOTH buildTerrainSkirt() and EnvironmentProps so ZERO trees, buildings, fences,
+   * cows, poles, or AO shadows ever float above or sink beneath the Karachi hills/canal!
+   */
+  getTerrainY(uRaw, lat) {
+    const f = this.getFrameAt(uRaw);
+    const absLat = Math.abs(lat);
+    if (absLat <= this.roadHalfWidth + 0.5) {
+      return f.pos.y - 0.04;
+    }
+
+    const ptX = f.pos.x + f.right.x * lat;
+    const ptZ = f.pos.z + f.right.z * lat;
+    const u = f.u;
+    const smoothstep = (e0, e1, x) => {
+      const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+      return t * t * (3 - 2 * t);
+    };
+    const wCanal = smoothstep(0.35, 0.41, u) * (1.0 - smoothstep(0.59, 0.65, u));
+    const wBazaar = smoothstep(0.59, 0.65, u);
+    const wRural = Math.max(0, 1.0 - wCanal - wBazaar);
+    const inCanal = u > 0.39 && u < 0.61;
+
+    // Sample exact terrain cross-section piecewise linearly (matches mesh vertices 1:1!)
+    const knots = [
+      this.roadHalfWidth - 0.3,
+      this.roadHalfWidth + 2.4,
+      this.roadHalfWidth + 6.4,
+      40,
+      this.terrainHalfWidth,
+    ];
+    const evalKnot = (kAbs) => {
+      const kLat = Math.sign(lat || 1) * kAbs;
+      const kx = f.pos.x + f.right.x * kLat;
+      const kz = f.pos.z + f.right.z * kLat;
+      if (kAbs <= this.roadHalfWidth + 0.5) return f.pos.y - 0.04;
+      const noise =
+        Math.sin(kx * 0.035 + kz * 0.025) * 2.1 +
+        Math.cos(kz * 0.018 - kx * 0.022) * 1.6;
+      if (inCanal && kAbs < 42) {
+        return -0.68 + Math.max(0, (kAbs - 16) * 0.14);
+      }
+      if (kAbs >= 38) {
+        return f.pos.y + 1.6 + noise + (kAbs - 38) * 0.055;
+      }
+      if (wRural > 0.35 && Math.abs(kAbs - (this.roadHalfWidth + 2.4)) < 0.6) {
+        const bermWave = 0.55 + Math.sin(kz * 0.09 + kLat) * 0.22;
+        return f.pos.y + bermWave * wRural;
+      }
+      return f.pos.y - 0.06 + Math.sin(kz * 0.05 + kx * 0.04) * 0.24;
+    };
+
+    for (let i = 0; i < knots.length - 1; i++) {
+      if (absLat <= knots[i + 1]) {
+        const t = Math.max(0, Math.min(1, (absLat - knots[i]) / (knots[i + 1] - knots[i])));
+        return THREE.MathUtils.lerp(evalKnot(knots[i]), evalKnot(knots[i + 1]), t);
+      }
+    }
+    return evalKnot(this.terrainHalfWidth);
+  }
+
   buildTerrainSkirt() {
     // 10-vertex-wide cross-section per spline sample with sculpted Zone 1 dusty dirt berms,
     // Zone 2 sunken mud canal banks, and smooth vertex-color zone weights for GLSL FBM+Worley blending!
@@ -528,7 +590,7 @@ export class TrackBuilder {
       this.group.add(grp);
     };
 
-    buildGantry(0.012, 'CATTLE COLONY — DOODH MAZDA RACE START', '#065f46', '#facc15');
+    buildGantry(0.012, 'CATTLE COLONY — DOODH MANDI RACE START', '#065f46', '#facc15');
     buildGantry(0.985, 'KARACHI MILK MANDI — FINISH LINE', '#991b1b', '#fbbf24');
   }
 

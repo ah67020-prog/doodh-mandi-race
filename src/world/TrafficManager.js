@@ -2,43 +2,41 @@ import * as THREE from 'three';
 import { getChassisAOTexture } from '../vfx/ContactAO.js';
 import { attachTrafficHeadlights } from '../vfx/TruckLights.js';
 
-const TRAFFIC_SPECS = [
-  { type: 'bike',     file: 'bike_70cc.glb',        halfW: 0.52, halfL: 1.05, minSpd: 13, maxSpd: 18, weight: 26, label: '70cc Bike' },
-  { type: 'rickshaw', file: 'rickshaw_karachi.glb', halfW: 0.76, halfL: 1.40, minSpd: 10, maxSpd: 15, weight: 24, label: 'Rickshaw' },
-  { type: 'ravi',     file: 'suzuki_ravi_milk.glb', halfW: 0.86, halfL: 1.85, minSpd: 13, maxSpd: 18, weight: 24, label: 'Suzuki Ravi Milk' },
-  { type: 'mehran',   file: 'car_mehran.glb',       halfW: 0.85, halfL: 1.75, minSpd: 14, maxSpd: 20, weight: 16, label: 'Suzuki Mehran' },
-  { type: 'w11',      file: 'bus_w11.glb',          halfW: 1.22, halfL: 3.60, minSpd: 11, maxSpd: 15, weight: 10, label: 'W-11 Bus' },
-  { type: 'bedford',  file: 'truck_bedford.glb',    halfW: 1.26, halfL: 3.85, minSpd: 9,  maxSpd: 13, weight: 8,  label: 'Bedford Truck' },
+const STARTER_FALLBACK_SPECS = [
+  { type: 'bike', file: 'bike_70cc.glb',        halfW: 0.48, halfL: 1.02, minSpd: 13, maxSpd: 19, weight: 28, label: '70cc Bike' },
+  { type: 'ravi', file: 'suzuki_ravi_milk.glb', halfW: 0.88, halfL: 1.82, minSpd: 12, maxSpd: 18, weight: 24, label: 'Suzuki Ravi Milk' },
 ];
 
 /**
  * Manages a pooled set of oncoming and same-lane authentic Karachi road traffic:
- * 70cc bikes, green/yellow auto-rickshaws, Suzuki Mehrans, W-11 buses, and Bedford trucks.
- * Supports collision knockback, near-miss detection, and Phase 5.5 horn-swerve sabotage.
+ * 70cc motorbikes, Suzuki Ravi milk pickups, CNG auto-rickshaws, Toyota Hiluxes,
+ * classic sedans, decorative Pakistani buses, and ornate Pakistani cargo trucks.
+ * All vehicles are properly aligned (-Z forward), accurately scaled, grounded to Y=0,
+ * and spaced cleanly into opposite lanes with zero overlapping or crude placeholder boxes.
  */
 export class TrafficManager {
-  constructor(engine, track, poolSize = 36) {
+  constructor(engine, track, poolSize = 32) {
     this.engine = engine;
     this.track = track;
     this.poolSize = poolSize;
     this.group = new THREE.Group();
     this.group.name = 'KarachiTrafficGroup';
     this.templates = new Map();
-    this.activeSpecs = [...TRAFFIC_SPECS];
+    this.activeSpecs = [];
     this.vehicles = [];
     this.hitCooldown = 0;
   }
 
   async init(sketchfab = null) {
     const loaded = await Promise.all(
-      TRAFFIC_SPECS.map((s) => this.engine.loadGLB(`/assets/models/traffic/${s.file}`))
+      STARTER_FALLBACK_SPECS.map((s) => this.engine.loadGLB(`/assets/models/traffic/${s.file}`))
     );
-    TRAFFIC_SPECS.forEach((s, idx) => {
+    this.activeSpecs = [...STARTER_FALLBACK_SPECS];
+    STARTER_FALLBACK_SPECS.forEach((s, idx) => {
       this.templates.set(s.type, loaded[idx].scene);
     });
 
-    // Register EVERY normalized Sketchfab traffic asset (Pakistani Bus, Pakistani Trucks, CNG/Traditional Rickshaws, Toyota Hiluxes, Cars!)
-    this.activeSpecs = [...TRAFFIC_SPECS];
+    // Register EVERY verified real Sketchfab traffic asset (CNG Rickshaw, Hilux, Datsun, Mustang, City Sedan, Pakistani Bus & Trucks!)
     if (sketchfab) {
       const catGroups = [
         ...(sketchfab.byCategory.TRAFFIC_RICKSHAW || []),
@@ -54,16 +52,24 @@ export class TrafficManager {
           .replace(/_/g, ' ')
           .replace(/\b\w/g, (c) => c.toUpperCase());
 
+        // Measure exact Three.js Box3 bounds so headlights, taillights & contact AO fit like a glove!
+        const box = new THREE.Box3().setFromObject(item.scene);
+        const sz = box.getSize(new THREE.Vector3());
+        const halfW = Math.max(0.62, Math.min(1.40, (sz.x || item.width || 1.9) * 0.5));
+        const halfL = Math.max(1.25, Math.min(3.85, (sz.z || item.length || 4.2) * 0.5));
+        const height = Math.max(1.1, Math.min(4.0, sz.y || item.height || 1.7));
+
         this.templates.set(key, item.scene);
         this.activeSpecs.push({
           type: isHeavy ? 'bedford' : isRick ? 'rickshaw' : 'mehran',
           templateKey: key,
           isSketchfab: true,
-          halfW: Math.max(0.65, Math.min(1.45, item.halfW || 0.95)),
-          halfL: Math.max(1.2, Math.min(4.4, item.halfL || 2.1)),
+          halfW,
+          halfL,
+          height,
           minSpd: isHeavy ? 10 : isRick ? 11 : 14,
           maxSpd: isHeavy ? 15 : isRick ? 16 : 21,
-          weight: isHeavy ? 18 : 22,
+          weight: isHeavy ? 15 : isRick ? 24 : 20,
           label: niceLabel,
         });
       }
@@ -211,12 +217,22 @@ export class TrafficManager {
     const sd = this._sharedDetails;
     const wheels = [];
 
-    if (spec.isSketchfab) {
-      // Preserve authentic Sketchfab geometry & textures — only add crisp glowing rear brake/tail lights!
-      for (const sx of [-spec.halfW * 0.66, spec.halfW * 0.66]) {
-        const tl = new THREE.Mesh(sd.tailGeo, sd.tailMat);
-        tl.position.set(sx, 0.72, spec.halfL * 0.94);
-        mesh.add(tl);
+    if (spec.isSketchfab || spec.type === 'ravi') {
+      // Preserve 100% of authentic real vehicle geometry & textures — attach ONLY subtle glowing rear brake halos inside exact bounds!
+      const redGlowMat = sd.redHaloMat || (sd.redHaloMat = new THREE.SpriteMaterial({
+        map: sd.flareMat.map,
+        color: 0xff2211,
+        transparent: true,
+        opacity: 0.45,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      }));
+      const ty = spec.type === 'bedford' ? 0.85 : 0.68;
+      for (const sx of [-spec.halfW * 0.64, spec.halfW * 0.64]) {
+        const halo = new THREE.Sprite(redGlowMat);
+        halo.position.set(sx, ty, spec.halfL * 0.96);
+        halo.scale.set(0.45, 0.45, 1);
+        mesh.add(halo);
       }
       return { wheels };
     }
@@ -239,47 +255,6 @@ export class TrafficManager {
       const tl = new THREE.Mesh(sd.tailGeo, sd.tailMat);
       tl.position.set(0, 0.72, 0.98);
       mesh.add(tl);
-    } else if (spec.type === 'rickshaw') {
-      // Green Karachi Auto-Rickshaw: dusty yellow canvas roof top + twin glowing red rear taillights
-      const top = new THREE.Mesh(new THREE.BoxGeometry(1.38, 0.14, 2.05), sd.canvasTopMat);
-      top.position.set(0, 1.72, 0.10);
-      top.castShadow = true;
-      mesh.add(top);
-
-      const hl = new THREE.Sprite(sd.flareMat);
-      hl.position.set(0, 0.78, -1.32);
-      hl.scale.set(0.75, 0.75, 1);
-      mesh.add(hl);
-
-      for (const sx of [-0.54, 0.54]) {
-        const tl = new THREE.Mesh(sd.tailGeo, sd.tailMat);
-        tl.position.set(sx, 0.64, 1.32);
-        mesh.add(tl);
-      }
-    } else if (spec.type === 'w11' || spec.type === 'bedford') {
-      // Karachi W-11 Mini-Bus & Bedford Truck: colorful truck-art side trim strips + bright rear brake lights!
-      const stripLen = spec.halfL * 1.75;
-      const stripGeo = new THREE.BoxGeometry(0.05, 0.18, stripLen);
-      for (const side of [-1, 1]) {
-        for (let b = 0; b < 3; b++) {
-          const strip = new THREE.Mesh(stripGeo, sd.trimMats[b]);
-          strip.position.set(side * (spec.halfW + 0.01), 1.15 + b * 0.22, 0.1);
-          mesh.add(strip);
-        }
-      }
-      for (const sx of [-spec.halfW * 0.72, spec.halfW * 0.72]) {
-        const tl = new THREE.Mesh(sd.tailGeo, sd.tailMat);
-        tl.scale.set(1.6, 1.4, 1);
-        tl.position.set(sx, 0.85, spec.halfL * 0.98);
-        mesh.add(tl);
-      }
-    } else {
-      // Mehran & Suzuki Ravi: warm headlight flares & rear taillights
-      for (const sx of [-spec.halfW * 0.68, spec.halfW * 0.68]) {
-        const tl = new THREE.Mesh(sd.tailGeo, sd.tailMat);
-        tl.position.set(sx, 0.65, spec.halfL * 0.96);
-        mesh.add(tl);
-      }
     }
 
     return { wheels };
