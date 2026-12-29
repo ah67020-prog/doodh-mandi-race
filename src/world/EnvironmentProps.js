@@ -39,10 +39,30 @@ export class EnvironmentProps {
   }
 
   async populate(sketchfab = null) {
-    const [barraGltf, buffGltf, cowGltf] = await Promise.all([
+    const [
+      barraGltf,
+      buffGltf,
+      cowGltf,
+      farmerGltf,
+      mudHouseGltf,
+      bazaar1Gltf,
+      bazaar2Gltf,
+      bazaar3Gltf,
+      oldTreeGltf,
+    ] = await Promise.all([
       this.engine.loadGLB('/assets/models/props/barra_farm.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/props/real_buffalo.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/props/real_cow.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/environment/buffalo_standing.glb').catch(() =>
+        this.engine.loadGLB('/assets/models/props/real_buffalo.glb').catch(() => null)
+      ),
+      this.engine.loadGLB('/assets/models/environment/cow_standing.glb').catch(() =>
+        this.engine.loadGLB('/assets/models/props/real_cow.glb').catch(() => null)
+      ),
+      this.engine.loadGLB('/assets/models/environment/farmer_standing.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/sketchfab/karachi_mud_house.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_1.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_2.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_3.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/sketchfab/karachi_old_tree.glb').catch(() => null),
     ]);
 
     // Batched AO matrices -> ONLY 2 draw calls for ALL ground contact shadows across the entire 2.6km map!
@@ -57,18 +77,24 @@ export class EnvironmentProps {
     this._brickRough = this.engine.loadTexture('/assets/textures/brick_roughness.jpg', 2, 2, false);
     this._brickAo = this.engine.loadTexture('/assets/textures/brick_ao.jpg', 2, 2, false);
 
-    // 1. Zone 1: Cattle Colony Dairy Farms (Hero Barra Farms + Instanced Tabela Walls, Sheds, Boris, Troughs & Herds)
+    // 1. Zone 1: Cattle Colony Dairy Farms (Hero Barra Farm + Instanced Tabela Walls, Sheds, Boris, Troughs, Herds & Farmers)
     this.buildZone1DairyFarms(barraGltf?.scene || null);
-    this.buildRoadsideBuffaloHerds(buffGltf?.scene || null, cowGltf?.scene || null);
+    this.buildRoadsideBuffaloHerds(buffGltf?.scene || null, cowGltf?.scene || null, farmerGltf?.scene || null);
     this.buildFarmWoodenFences();
+
+    // 1.5. Scatter 10 individual Desert Mud/Concrete Village Houses along Zone 1 + Multi-Story Urban Bazaar Houses in Zone 3 + Hero Old Trees!
+    this.buildKarachiDeployedLandmarks({
+      mudPack: mudHouseGltf?.scene || null,
+      bazaarBuildings: [bazaar1Gltf?.scene, bazaar2Gltf?.scene, bazaar3Gltf?.scene].filter(Boolean),
+      oldTree: oldTreeGltf?.scene || null,
+    });
 
     // 2. Zone 2: Flooded Malir Canal Crossing
     this.buildCanalBridgeWalls();
     this.buildCanalGuardBollards();
 
-    // 3. Zone 3: Authentic Karachi Bazaar & Highway (All Instanced!)
+    // 3. Zone 3: Authentic Karachi Bazaar & Highway (Shopfronts + Gantries + Bunting + Lamps!)
     this.buildKarachiBazaarShopfronts();
-    this.buildBazaarBuildings();
     this.buildBazaarBunting();
     this.buildHighwayStreetlamps();
     this.buildKarachiHighwayGantries();
@@ -79,13 +105,129 @@ export class EnvironmentProps {
     // 5. Realistic Alpha-Cutout Multi-Card Foliage (Neem/Keekar, Date Palms & Dry Scrub Grass with Wind Sway!)
     this.buildRealisticFoliage();
 
-    // 5.5. Full Sketchfab Asset World Integration (EVERY PROP_NATURE, PROP_BUILDING_SHOP & PROP_ROAD_DETAIL!)
+    // 5.5. Additional verified Sketchfab Spectators & Rally Trees
     if (sketchfab) {
       this.buildSketchfabWorldProps(sketchfab);
     }
 
     // 6. Flush all accumulated Ground Contact AO shadows into just 2 InstancedMeshes!
     this.flushGroundAO();
+  }
+
+  /**
+   * Scatters the 10 individual desert mud/concrete village houses from `karachi_mud_house.glb`
+   * along Zone 1 (Cattle Colony), lines BOTH sides of Zone 3 (Karachi Bazaar) with
+   * `karachi_bazaar_house_1/2/3.glb`, and places hero `karachi_old_tree.glb` landmarks at major junctions!
+   * Keeps 100% of embedded glTF textures & materials untouched.
+   */
+  buildKarachiDeployedLandmarks({ mudPack, bazaarBuildings, oldTree }) {
+    const enableShadows = (root) => {
+      root.traverse((o) => {
+        if (o.isMesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+    };
+
+    // A. Extract individual child mud/concrete village houses from karachi_mud_house.glb -> scatter along Zone 1!
+    if (mudPack) {
+      mudPack.updateMatrixWorld(true);
+      const childHouses = [];
+      mudPack.traverse((obj) => {
+        if (!obj.isMesh) return;
+        const box = new THREE.Box3().setFromObject(obj);
+        if (box.isEmpty()) return;
+        const sz = box.getSize(new THREE.Vector3());
+        if (sz.y < 0.8) return;
+        const ctr = box.getCenter(new THREE.Vector3());
+
+        const wrap = new THREE.Group();
+        const clone = obj.clone(false);
+        obj.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
+        clone.position.x -= ctr.x;
+        clone.position.y -= box.min.y;
+        clone.position.z -= ctr.z;
+        clone.castShadow = true;
+        clone.receiveShadow = true;
+        wrap.add(clone);
+        childHouses.push({ scene: wrap, w: sz.x, d: sz.z });
+      });
+
+      if (childHouses.length > 0) {
+        let hIdx = 0;
+        for (let u = 0.045; u < 0.36; u += 0.030) {
+          const side = hIdx % 2 === 0 ? -1 : 1;
+          const house = childHouses[hIdx % childHouses.length];
+          hIdx++;
+          if (Math.abs(u - 0.06) < 0.015 && side === 1) continue; // Keep clear of Hero Barra Farm
+          const f = this.track.getFrameAt(u);
+          const lat = side * (this.track.roadHalfWidth + 14.2 + (hIdx % 3) * 2.2);
+          const p = f.pos.clone().addScaledVector(f.right, lat);
+          const gy = this.track.getTerrainY(u, lat);
+          const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+
+          const inst = house.scene.clone(true);
+          inst.position.set(p.x, gy - 0.08, p.z);
+          inst.rotation.y = yaw;
+          this.group.add(inst);
+          this.addRectAO(p.x, gy, p.z, yaw, Math.max(4, house.w * 1.15), Math.max(4, house.d * 1.15));
+        }
+      }
+    }
+
+    // B. Line BOTH sides of Zone 3 (Karachi Bazaar) with karachi_bazaar_house_1, 2 & 3 (embedded textures untouched!)
+    if (bazaarBuildings.length > 0) {
+      const prepared = bazaarBuildings.map((tpl) => {
+        enableShadows(tpl);
+        tpl.updateMatrixWorld(true);
+        const box = new THREE.Box3().setFromObject(tpl);
+        const sz = box.getSize(new THREE.Vector3());
+        return { scene: tpl, w: sz.x, d: sz.z, minY: box.min.y };
+      });
+
+      let bIdx = 0;
+      for (let u = 0.625; u <= 0.968; u += 0.024) {
+        for (const side of [-1, 1]) {
+          const item = prepared[bIdx % prepared.length];
+          bIdx++;
+          const f = this.track.getFrameAt(u);
+          const lat = side * (this.track.roadHalfWidth + 14.8 + (bIdx % 2) * 1.4);
+          const p = f.pos.clone().addScaledVector(f.right, lat);
+          const gy = this.track.getTerrainY(u, lat);
+          // Front storefront faces inward toward the Karachi Bazaar road!
+          const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+
+          const clone = item.scene.clone(true);
+          clone.position.set(p.x, gy - item.minY - 0.08, p.z);
+          clone.rotation.y = yaw;
+          this.group.add(clone);
+          this.addRectAO(p.x, gy, p.z, yaw, Math.max(5, item.w * 1.15), Math.max(6, item.d * 1.15));
+        }
+      }
+    }
+
+    // C. Hero Landmark Old Trees at major Karachi junctions (Cattle Colony Start, Malir Canal Entrance & Bazaar Gateway!)
+    if (oldTree) {
+      enableShadows(oldTree);
+      const junctions = [
+        { u: 0.028, side: -1, extraLat: 13.5, scale: 1.0 },
+        { u: 0.365, side: 1, extraLat: 14.0, scale: 1.05 },
+        { u: 0.612, side: -1, extraLat: 14.5, scale: 0.95 },
+      ];
+      for (const j of junctions) {
+        const f = this.track.getFrameAt(j.u);
+        const lat = j.side * (this.track.roadHalfWidth + j.extraLat);
+        const p = f.pos.clone().addScaledVector(f.right, lat);
+        const gy = this.track.getTerrainY(j.u, lat);
+        const clone = oldTree.clone(true);
+        clone.position.set(p.x, gy - 0.12, p.z);
+        clone.rotation.y = j.u * 40;
+        clone.scale.setScalar(j.scale);
+        this.group.add(clone);
+        this.addCanopyAO(p.x, gy, p.z, j.scale * 1.35);
+      }
+    }
   }
 
   /**
@@ -126,44 +268,7 @@ export class EnvironmentProps {
       }
     });
 
-    // B. PROP_BUILDING_SHOP (Desert Mud House, Townhouse & 3 Urban Bazaar Buildings) — facing road cleanly, zero overlap!
-    const buildingItems = sketchfab.byCategory.PROP_BUILDING_SHOP || [];
-    buildingItems.forEach((item, idx) => {
-      const isMud = item.file.includes('mud');
-      const isTown = item.file.includes('townhouse');
-      const depth = Math.max(item.width || 6, item.length || 6);
-      const extraLat = Math.max(13.5, depth * 0.5 + 8.5);
-
-      if (isMud) {
-        // Rural mud-brick village houses safely set back along Zone 1 Cattle Colony!
-        for (const [u, side] of [
-          [0.095, -1],
-          [0.195, 1],
-          [0.315, -1],
-        ]) {
-          // Mud house front faces -Z -> rotate +/-PI/2 to face inward toward the road
-          placeSketchfab(item, u, side, extraLat, side > 0 ? Math.PI / 2 : -Math.PI / 2, 1.0, -0.08, false);
-        }
-      } else if (isTown) {
-        for (const [u, side] of [
-          [0.642, 1],
-          [0.755, -1],
-          [0.885, 1],
-        ]) {
-          placeSketchfab(item, u, side, 15.2, side > 0 ? Math.PI / 2 : -Math.PI / 2, 1.0, -0.08, false);
-        }
-      } else {
-        // 3 Urban Karachi Bazaar multi-story buildings cleanly placed behind Zone 3 street shops!
-        const offsetIdx = Math.max(0, idx - 2);
-        for (const [u, side] of [
-          [0.660 + offsetIdx * 0.032, -1],
-          [0.768 + offsetIdx * 0.030, 1],
-          [0.875 + offsetIdx * 0.025, -1],
-        ]) {
-          placeSketchfab(item, Math.min(0.96, u), side, 16.5, side > 0 ? Math.PI / 2 : -Math.PI / 2, 1.0, -0.08, false);
-        }
-      }
-    });
+    // B. Keep Sketchfab buildings handled cleanly by buildKarachiDeployedLandmarks (zero duplicate overlapping buildings!)
 
     // C. PROP_ROAD_DETAIL (Real Pakistani Spectators cheering safely behind the road shoulder!)
     const detailItems = sketchfab.byCategory.PROP_ROAD_DETAIL || [];
@@ -435,10 +540,10 @@ export class EnvironmentProps {
     }
   }
 
-  buildRoadsideBuffaloHerds(realBuffalo = null, realCow = null) {
-    // Use real textured F:\Blender buffaloes & properly scaled adult cows behind the wooden farm fences!
+  buildRoadsideBuffaloHerds(realBuffalo = null, realCow = null, realFarmer = null) {
+    // Use real textured standing buffaloes, cows & Pakistani dairy farmers behind Zone 1 Cattle Colony fences!
     if (realBuffalo || realCow) {
-      for (let u = 0.048; u < 0.35; u += 0.062) {
+      for (let u = 0.042; u < 0.355; u += 0.055) {
         const side = Math.round(u * 100) % 2 === 0 ? -1 : 1;
         for (let k = 0; k < 2; k++) {
           const isCow = k === 1 && realCow;
@@ -452,7 +557,6 @@ export class EnvironmentProps {
           const animal = tpl.clone(true);
           animal.position.set(pos.x, gy - 0.02, pos.z);
           animal.rotation.y = yaw;
-          if (isCow) animal.scale.setScalar(1.68); // Scale real_cow up from 0.84m calf size to realistic 1.42m adult cow!
           animal.traverse((c) => {
             if (c.isMesh) {
               c.castShadow = true;
@@ -461,6 +565,26 @@ export class EnvironmentProps {
           });
           this.group.add(animal);
           this.addRectAO(pos.x, gy, pos.z, yaw, 2.2, 3.0);
+        }
+
+        // Standing Pakistani dairy farmer tending the cattle along Zone 1!
+        if (realFarmer) {
+          const f = this.track.getFrameAt(u + 0.009);
+          const lat = side * (this.track.roadHalfWidth + 5.3);
+          const pos = f.pos.clone().addScaledVector(f.right, lat);
+          const gy = this.track.getTerrainY(u + 0.009, lat);
+          const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+          const farmer = realFarmer.clone(true);
+          farmer.position.set(pos.x, gy - 0.02, pos.z);
+          farmer.rotation.y = yaw;
+          farmer.traverse((c) => {
+            if (c.isMesh) {
+              c.castShadow = true;
+              c.receiveShadow = true;
+            }
+          });
+          this.group.add(farmer);
+          this.addRectAO(pos.x, gy, pos.z, yaw, 1.0, 1.0);
         }
       }
       return;

@@ -2,20 +2,191 @@ import * as THREE from 'three';
 import { getChassisAOTexture } from '../vfx/ContactAO.js';
 import { attachTrafficHeadlights } from '../vfx/TruckLights.js';
 
-const STARTER_FALLBACK_SPECS = [
-  { type: 'bike', file: 'bike_70cc.glb',        halfW: 0.48, halfL: 1.02, minSpd: 13, maxSpd: 19, weight: 28, label: '70cc Bike' },
-  { type: 'ravi', file: 'suzuki_ravi_milk.glb', halfW: 0.88, halfL: 1.82, minSpd: 12, maxSpd: 18, weight: 24, label: 'Suzuki Ravi Milk' },
+const CORE_TRAFFIC_ASSETS = [
+  {
+    key: 'w11_bus',
+    type: 'w11',
+    url: '/assets/models/sketchfab/karachi_w11_bus.glb',
+    scale: [0.52, 0.52, 0.52],
+    rotY: 0,
+    minSpd: 10,
+    maxSpd: 15,
+    weight: 16,
+    label: 'Karachi W-11 Bus',
+  },
+  {
+    key: 'cng_rickshaw',
+    type: 'rickshaw',
+    url: '/assets/models/sketchfab/karachi_cng_rickshaw.glb',
+    scale: [1.0, 1.0, 1.0],
+    rotY: 0,
+    minSpd: 11,
+    maxSpd: 16,
+    weight: 28,
+    label: 'CNG Auto-Rickshaw',
+  },
+  {
+    key: 'hilux_vigo',
+    type: 'mehran',
+    url: '/assets/models/sketchfab/karachi_hilux_vigo.glb',
+    scale: [1.0, 1.0, 1.0],
+    rotY: 0,
+    minSpd: 15,
+    maxSpd: 22,
+    weight: 24,
+    label: 'Toyota Hilux Vigo',
+  },
+  {
+    key: 'bedford_truck',
+    type: 'bedford',
+    url: '/assets/models/sketchfab/karachi_bedford_truck.glb',
+    scale: [1.45, 1.0, 1.05],
+    rotY: Math.PI,
+    minSpd: 9,
+    maxSpd: 14,
+    weight: 16,
+    label: 'Pakistani Jingle Truck',
+  },
+  {
+    key: 'ravi_milk',
+    type: 'ravi',
+    url: '/assets/models/traffic/suzuki_ravi_milk.glb',
+    scale: [1.0, 1.0, 1.0],
+    rotY: 0,
+    minSpd: 12,
+    maxSpd: 18,
+    weight: 22,
+    label: 'Suzuki Ravi Milk',
+  },
+  {
+    key: 'bike_70cc',
+    type: 'bike',
+    url: '/assets/models/traffic/bike_70cc.glb',
+    scale: [1.0, 1.0, 1.0],
+    rotY: 0,
+    minSpd: 14,
+    maxSpd: 20,
+    weight: 24,
+    label: '70cc Bike',
+  },
 ];
 
 /**
- * Manages a pooled set of oncoming and same-lane authentic Karachi road traffic:
- * 70cc motorbikes, Suzuki Ravi milk pickups, CNG auto-rickshaws, Toyota Hiluxes,
- * classic sedans, decorative Pakistani buses, and ornate Pakistani cargo trucks.
- * All vehicles are properly aligned (-Z forward), accurately scaled, grounded to Y=0,
- * and spaced cleanly into opposite lanes with zero overlapping or crude placeholder boxes.
+ * Extracts individual civilian vehicles (sedans, vans, service pickups) from `karachi_traffic_pack.glb`
+ * by spatial clustering, centering each extracted car cleanly at (0, 0, 0) with tires flush on Y = 0
+ * while keeping 100% of embedded glTF textures & materials untouched!
+ */
+function extractPackVehicles(packScene) {
+  packScene.updateMatrixWorld(true);
+  const meshInfos = [];
+  packScene.traverse((obj) => {
+    if (!obj.isMesh) return;
+    const box = new THREE.Box3().setFromObject(obj);
+    if (box.isEmpty()) return;
+    const center = box.getCenter(new THREE.Vector3());
+    const size = box.getSize(new THREE.Vector3());
+    meshInfos.push({ obj, box, center, size, name: (obj.name || '').toLowerCase() });
+  });
+
+  // Group child meshes into individual vehicles by XZ proximity (< 2.5m)
+  const clusters = [];
+  for (const m of meshInfos) {
+    let found = null;
+    for (const cl of clusters) {
+      if (Math.hypot(m.center.x - cl.cx, m.center.z - cl.cz) < 2.6) {
+        found = cl;
+        break;
+      }
+    }
+    if (found) {
+      found.items.push(m);
+      const n = found.items.length;
+      found.cx = (found.cx * (n - 1) + m.center.x) / n;
+      found.cz = (found.cz * (n - 1) + m.center.z) / n;
+    } else {
+      clusters.push({ cx: m.center.x, cz: m.center.z, items: [m] });
+    }
+  }
+
+  const extracted = [];
+  const labelNames = ['Karachi City Sedan', 'Karachi Family Car', 'Karachi Delivery Van', 'Karachi Commuter Car'];
+  let labelIdx = 0;
+
+  for (const cl of clusters) {
+    const names = cl.items.map((x) => x.name).join(' ');
+    // Keep clean civilian sedans/SUVs/vans; skip US school bus / citybus / ambulance / police / tow truck
+    if (
+      names.includes('bus') ||
+      names.includes('ambulance') ||
+      names.includes('garbage') ||
+      names.includes('police') ||
+      names.includes('tow') ||
+      names.includes('fire')
+    ) {
+      continue;
+    }
+    if (cl.items.length < 2) continue;
+
+    const grp = new THREE.Group();
+    const unionBox = new THREE.Box3();
+    for (const it of cl.items) unionBox.union(it.box);
+    const sz = unionBox.getSize(new THREE.Vector3());
+    const ctr = unionBox.getCenter(new THREE.Vector3());
+    const minY = unionBox.min.y;
+
+    // Normalize vehicle length to realistic ~4.35m and align longest horizontal axis along Z!
+    const needRot90 = sz.x > sz.z * 1.15;
+    const rawLen = Math.max(sz.x, sz.z, 0.5);
+    const targetLen = 4.35;
+    const scale = targetLen / rawLen;
+
+    const inner = new THREE.Group();
+    for (const it of cl.items) {
+      const clone = it.obj.clone(false);
+      // Bake world transform relative to vehicle center so it sits cleanly at local (0,0,0), Y >= 0!
+      clone.matrixAutoUpdate = true;
+      it.obj.matrixWorld.decompose(clone.position, clone.quaternion, clone.scale);
+      clone.position.x -= ctr.x;
+      clone.position.y -= minY;
+      clone.position.z -= ctr.z;
+      clone.castShadow = true;
+      clone.receiveShadow = true;
+      inner.add(clone);
+    }
+    if (needRot90) inner.rotation.y = Math.PI / 2;
+    inner.scale.setScalar(scale);
+    grp.add(inner);
+
+    const outBox = new THREE.Box3().setFromObject(grp);
+    const outSz = outBox.getSize(new THREE.Vector3());
+    if (outSz.x > 2.6 || outSz.y > 2.8) continue;
+
+    extracted.push({
+      key: `pack_car_${extracted.length}`,
+      type: 'mehran',
+      scene: grp,
+      halfW: Math.max(0.72, Math.min(1.15, outSz.x * 0.5)),
+      halfL: Math.max(1.85, Math.min(2.45, outSz.z * 0.5)),
+      height: outSz.y,
+      minSpd: 14,
+      maxSpd: 21,
+      weight: 16,
+      label: labelNames[labelIdx++ % labelNames.length],
+    });
+    if (extracted.length >= 4) break;
+  }
+
+  return extracted;
+}
+
+/**
+ * Authentic Karachi Road Traffic Spawner:
+ * Uses deployed Draco Sketchfab vehicles (Karachi W-11 Bus, CNG Rickshaw, Toyota Hilux Vigo,
+ * Pakistani Jingle Truck, extracted karachi_traffic_pack cars, Suzuki Ravi & 70cc Bikes)
+ * with embedded textures & materials 100% preserved!
  */
 export class TrafficManager {
-  constructor(engine, track, poolSize = 32) {
+  constructor(engine, track, poolSize = 34) {
     this.engine = engine;
     this.track = track;
     this.poolSize = poolSize;
@@ -28,49 +199,70 @@ export class TrafficManager {
   }
 
   async init(sketchfab = null) {
-    const loaded = await Promise.all(
-      STARTER_FALLBACK_SPECS.map((s) => this.engine.loadGLB(`/assets/models/traffic/${s.file}`))
-    );
-    this.activeSpecs = [...STARTER_FALLBACK_SPECS];
-    STARTER_FALLBACK_SPECS.forEach((s, idx) => {
-      this.templates.set(s.type, loaded[idx].scene);
+    const [coreLoaded, packGltf] = await Promise.all([
+      Promise.all(CORE_TRAFFIC_ASSETS.map((a) => this.engine.loadGLB(a.url).catch(() => null))),
+      this.engine.loadGLB('/assets/models/sketchfab/karachi_traffic_pack.glb').catch(() => null),
+    ]);
+
+    this.activeSpecs = [];
+
+    CORE_TRAFFIC_ASSETS.forEach((cfg, idx) => {
+      const gltf = coreLoaded[idx];
+      if (!gltf) return;
+
+      const wrapper = new THREE.Group();
+      const model = gltf.scene;
+      model.scale.set(cfg.scale[0], cfg.scale[1], cfg.scale[2]);
+      if (cfg.rotY) model.rotation.y = cfg.rotY;
+      // Preserve embedded materials & textures untouched — only enable shadows!
+      model.traverse((o) => {
+        if (o.isMesh) {
+          o.castShadow = true;
+          o.receiveShadow = true;
+        }
+      });
+      wrapper.add(model);
+
+      // Re-ground bottom cleanly to Y = 0 and measure exact Box3 bounds
+      wrapper.updateMatrixWorld(true);
+      const box = new THREE.Box3().setFromObject(wrapper);
+      if (Math.abs(box.min.y) > 0.002) {
+        model.position.y -= box.min.y;
+        wrapper.updateMatrixWorld(true);
+      }
+      const sz = box.getSize(new THREE.Vector3());
+
+      this.templates.set(cfg.key, wrapper);
+      this.activeSpecs.push({
+        type: cfg.type,
+        templateKey: cfg.key,
+        isSketchfab: cfg.type !== 'bike',
+        halfW: Math.max(0.48, Math.min(1.38, sz.x * 0.5)),
+        halfL: Math.max(1.0, Math.min(3.85, sz.z * 0.5)),
+        height: Math.max(1.1, Math.min(3.9, sz.y)),
+        minSpd: cfg.minSpd,
+        maxSpd: cfg.maxSpd,
+        weight: cfg.weight,
+        label: cfg.label,
+      });
     });
 
-    // Register EVERY verified real Sketchfab traffic asset (CNG Rickshaw, Hilux, Datsun, Mustang, City Sedan, Pakistani Bus & Trucks!)
-    if (sketchfab) {
-      const catGroups = [
-        ...(sketchfab.byCategory.TRAFFIC_RICKSHAW || []),
-        ...(sketchfab.byCategory.TRAFFIC_CAR || []),
-        ...(sketchfab.byCategory.TRAFFIC_HEAVY || []),
-      ];
-      for (const item of catGroups) {
-        const key = `sf_${item.file}`;
-        const isHeavy = item.category === 'TRAFFIC_HEAVY';
-        const isRick = item.category === 'TRAFFIC_RICKSHAW';
-        const niceLabel = item.file
-          .replace(/\.glb$/i, '')
-          .replace(/_/g, ' ')
-          .replace(/\b\w/g, (c) => c.toUpperCase());
-
-        // Measure exact Three.js Box3 bounds so headlights, taillights & contact AO fit like a glove!
-        const box = new THREE.Box3().setFromObject(item.scene);
-        const sz = box.getSize(new THREE.Vector3());
-        const halfW = Math.max(0.62, Math.min(1.40, (sz.x || item.width || 1.9) * 0.5));
-        const halfL = Math.max(1.25, Math.min(3.85, (sz.z || item.length || 4.2) * 0.5));
-        const height = Math.max(1.1, Math.min(4.0, sz.y || item.height || 1.7));
-
-        this.templates.set(key, item.scene);
+    // Extract individual cars/vans directly from karachi_traffic_pack.glb!
+    if (packGltf) {
+      const packCars = extractPackVehicles(packGltf.scene);
+      for (const car of packCars) {
+        this.templates.set(car.key, car.scene);
         this.activeSpecs.push({
-          type: isHeavy ? 'bedford' : isRick ? 'rickshaw' : 'mehran',
-          templateKey: key,
+          type: car.type,
+          templateKey: car.key,
           isSketchfab: true,
-          halfW,
-          halfL,
-          height,
-          minSpd: isHeavy ? 10 : isRick ? 11 : 14,
-          maxSpd: isHeavy ? 15 : isRick ? 16 : 21,
-          weight: isHeavy ? 15 : isRick ? 24 : 20,
-          label: niceLabel,
+          halfW: car.halfW,
+          halfL: car.halfL,
+          height: car.height,
+          minSpd: car.minSpd,
+          maxSpd: car.maxSpd,
+          weight: car.weight,
+          label: car.label,
         });
       }
     }
@@ -79,12 +271,10 @@ export class TrafficManager {
   }
 
   pickWeightedSpec(zoneId) {
-    // Rural farms favor bikes/rickshaws/Pakistani trucks/Hiluxes; Karachi Bazaar spawns dense mixed traffic
     let total = 0;
     const weights = this.activeSpecs.map((s) => {
       let w = s.weight;
-      if (s.isSketchfab) w *= 1.65; // Prioritize high-detail Sketchfab Karachi vehicles!
-      if (zoneId === 'FARMS_DIRT' && s.type === 'w11') w *= 0.5;
+      if (zoneId === 'FARMS_DIRT' && s.type === 'w11') w *= 0.65;
       total += w;
       return w;
     });
@@ -99,27 +289,19 @@ export class TrafficManager {
   spawnInitialPool() {
     this.vehicles = [];
     while (this.group.children.length) this.group.remove(this.group.children[0]);
-
-    // Guarantee EVERY Sketchfab traffic vehicle is spawned at least once in the early-to-mid track!
-    const sfSpecs = this.activeSpecs.filter((s) => s.isSketchfab);
+    if (this.activeSpecs.length === 0) return;
 
     for (let i = 0; i < this.poolSize; i++) {
-      // Spread early showcase traffic between u=0.04..0.24 so every Sketchfab vehicle appears right away!
-      const u = i < sfSpecs.length
-        ? 0.042 + i * 0.017
-        : 0.055 + ((i - sfSpecs.length) / Math.max(1, this.poolSize - sfSpecs.length)) * 0.90;
+      const u = i < this.activeSpecs.length
+        ? 0.045 + i * 0.022
+        : 0.06 + ((i - this.activeSpecs.length) / Math.max(1, this.poolSize - this.activeSpecs.length)) * 0.89;
       const zone = this.track.getZoneAt(u);
-      const spec = i < sfSpecs.length ? sfSpecs[i] : this.pickWeightedSpec(zone.id);
-      const tpl = this.templates.get(spec.templateKey || spec.type);
+      const spec = i < this.activeSpecs.length ? this.activeSpecs[i] : this.pickWeightedSpec(zone.id);
+      const tpl = this.templates.get(spec.templateKey);
       const mesh = tpl.clone(true);
-      mesh.traverse((o) => {
-        if (o.isMesh) {
-          o.castShadow = true;
-          o.receiveShadow = true;
-        }
-      });
-      // Upgrade 5/12: Grounded radial baked-AO shadow tightly underneath every Karachi traffic vehicle!
-      const aoGeo = new THREE.PlaneGeometry(spec.halfW * 2.65, spec.halfL * 2.35);
+
+      // Grounded radial baked-AO shadow tightly underneath every Karachi traffic vehicle
+      const aoGeo = new THREE.PlaneGeometry(spec.halfW * 2.55, spec.halfL * 2.28);
       aoGeo.rotateX(-Math.PI / 2);
       const aoMat = new THREE.MeshBasicMaterial({
         map: getChassisAOTexture(),
@@ -133,18 +315,14 @@ export class TrafficManager {
       aoQuad.position.y = 0.045;
       mesh.add(aoQuad);
 
-      // Upgrade 10/12: Volumetric headlight beam cones on every Karachi traffic vehicle!
       const headlightGroup = attachTrafficHeadlights(mesh, spec);
-
-      // Upgrade 11/12: Living Karachi traffic details (bike spoked wheels + curve lean,
-      // rickshaw yellow canvas top + taillights, W-11/Bedford colorful trim + brake lights)
       const detailRig = this.attachKarachiTrafficDetails(mesh, spec);
 
       this.group.add(mesh);
 
-      // Left half of road (-lateral) = oncoming (-1), Right half (+lateral) = same-direction (+1)
+      // Left half (-lateral) = oncoming (-1), Right half (+lateral) = same-direction (+1)
       const dir = i % 2 === 0 ? 1 : -1;
-      const laneMag = spec.type === 'bike' ? 1.8 + Math.random() * 3.8 : 2.3 + Math.random() * 2.8;
+      const laneMag = spec.type === 'bike' ? 1.8 + Math.random() * 3.6 : 2.3 + Math.random() * 2.7;
       const lateral = dir * laneMag;
       const speed = spec.minSpd + Math.random() * (spec.maxSpd - spec.minSpd);
 
@@ -154,7 +332,7 @@ export class TrafficManager {
         detailRig,
         spec,
         u,
-        dir, // +1 same direction, -1 oncoming
+        dir,
         lateral,
         targetLane: lateral,
         speed,
@@ -165,12 +343,11 @@ export class TrafficManager {
         hitCooldown: 0,
       };
       this.vehicles.push(v);
-      v.mesh.visible = v.u < 0.09;
+      v.mesh.visible = v.u < 0.095;
       this.syncMesh(v);
     }
   }
 
-  /** Adds authentic Karachi traffic visual polish with shared lightweight materials. */
   attachKarachiTrafficDetails(mesh, spec) {
     if (!this._sharedDetails) {
       const flareCanvas = document.createElement('canvas');
@@ -183,12 +360,21 @@ export class TrafficManager {
       g.addColorStop(1, 'rgba(255,200,100,0)');
       ctx.fillStyle = g;
       ctx.fillRect(0, 0, 64, 64);
+      const flareTex = new THREE.CanvasTexture(flareCanvas);
 
       this._sharedDetails = {
         flareMat: new THREE.SpriteMaterial({
-          map: new THREE.CanvasTexture(flareCanvas),
+          map: flareTex,
           transparent: true,
-          opacity: 0.72,
+          opacity: 0.68,
+          blending: THREE.AdditiveBlending,
+          depthWrite: false,
+        }),
+        redHaloMat: new THREE.SpriteMaterial({
+          map: flareTex,
+          color: 0xff2211,
+          transparent: true,
+          opacity: 0.45,
           blending: THREE.AdditiveBlending,
           depthWrite: false,
         }),
@@ -198,17 +384,11 @@ export class TrafficManager {
           emissiveIntensity: 1.8,
           roughness: 0.25,
         }),
-        tailGeo: new THREE.BoxGeometry(0.18, 0.11, 0.06),
+        tailGeo: new THREE.BoxGeometry(0.16, 0.10, 0.05),
         spokeTireGeo: new THREE.TorusGeometry(0.28, 0.055, 6, 12),
         spokeTireMat: new THREE.MeshStandardMaterial({ color: 0x1b1c1e, roughness: 0.88 }),
         spokeRimGeo: new THREE.CylinderGeometry(0.24, 0.24, 0.03, 8),
         spokeRimMat: new THREE.MeshStandardMaterial({ color: 0xdce3eb, roughness: 0.24, metalness: 0.88, wireframe: true }),
-        canvasTopMat: new THREE.MeshStandardMaterial({ color: 0xdcb448, roughness: 0.94, metalness: 0.0 }),
-        trimMats: [
-          new THREE.MeshStandardMaterial({ color: 0x16a34a, roughness: 0.45, metalness: 0.2 }),
-          new THREE.MeshStandardMaterial({ color: 0xf59e0b, roughness: 0.40, metalness: 0.3 }),
-          new THREE.MeshStandardMaterial({ color: 0xdc2626, roughness: 0.45, metalness: 0.2 }),
-        ],
       };
       this._sharedDetails.spokeTireGeo.rotateY(Math.PI / 2);
       this._sharedDetails.spokeRimGeo.rotateZ(Math.PI / 2);
@@ -217,19 +397,11 @@ export class TrafficManager {
     const sd = this._sharedDetails;
     const wheels = [];
 
-    if (spec.isSketchfab || spec.type === 'ravi') {
-      // Preserve 100% of authentic real vehicle geometry & textures — attach ONLY subtle glowing rear brake halos inside exact bounds!
-      const redGlowMat = sd.redHaloMat || (sd.redHaloMat = new THREE.SpriteMaterial({
-        map: sd.flareMat.map,
-        color: 0xff2211,
-        transparent: true,
-        opacity: 0.45,
-        blending: THREE.AdditiveBlending,
-        depthWrite: false,
-      }));
-      const ty = spec.type === 'bedford' ? 0.85 : 0.68;
+    if (spec.isSketchfab) {
+      // Preserve embedded materials/textures untouched — attach only subtle glowing rear brake halos!
+      const ty = spec.type === 'bedford' || spec.type === 'w11' ? 0.86 : 0.68;
       for (const sx of [-spec.halfW * 0.64, spec.halfW * 0.64]) {
-        const halo = new THREE.Sprite(redGlowMat);
+        const halo = new THREE.Sprite(sd.redHaloMat);
         halo.position.set(sx, ty, spec.halfL * 0.96);
         halo.scale.set(0.45, 0.45, 1);
         mesh.add(halo);
@@ -238,7 +410,6 @@ export class TrafficManager {
     }
 
     if (spec.type === 'bike') {
-      // 70cc Motorbike: spinning spoked wheels, warm headlight glow & red taillight
       for (const zPos of [-0.68, 0.68]) {
         const wGrp = new THREE.Group();
         wGrp.position.set(0, 0.31, zPos);
@@ -263,20 +434,19 @@ export class TrafficManager {
   reset() {
     for (let i = 0; i < this.vehicles.length; i++) {
       const v = this.vehicles[i];
-      v.u = 0.06 + (i / this.vehicles.length) * 0.90;
+      v.u = 0.055 + (i / this.vehicles.length) * 0.90;
       v.dir = i % 2 === 0 ? 1 : -1;
-      const laneMag = v.spec.type === 'bike' ? 1.8 + Math.random() * 3.8 : 2.3 + Math.random() * 2.8;
+      const laneMag = v.spec.type === 'bike' ? 1.8 + Math.random() * 3.6 : 2.3 + Math.random() * 2.7;
       v.lateral = v.dir * laneMag;
       v.targetLane = v.lateral;
       v.spinOffset = 0;
       v.nearMissed = false;
       v.hitCooldown = 0;
-      v.mesh.visible = v.u < 0.09;
+      v.mesh.visible = v.u < 0.095;
       this.syncMesh(v);
     }
   }
 
-  /** Hook for Phase 5.5 Air-Horn Shockwave: forces nearby bikes/rickshaws toward a rival's lane! */
   triggerHornSwerve(playerU, rivalLane) {
     let swerved = 0;
     for (const v of this.vehicles) {
@@ -302,22 +472,13 @@ export class TrafficManager {
     if (Math.abs(v.spinOffset) > 0.005) {
       v.mesh.rotateY(v.spinOffset);
     }
-    // Natural curve lean for 70cc motorbikes banking into Karachi bends & swerves!
     if (v.spec.type === 'bike' && Math.abs(v.leanAngle || 0) > 0.005) {
       v.mesh.rotateZ(v.leanAngle);
     }
   }
 
-  /**
-   * Advances traffic along the Karachi spline, recycles distant vehicles ahead of the player,
-   * and returns collision & near-miss events for player & AI racers.
-   */
   update(dt, player, aiRacers) {
-    const events = {
-      playerHit: null,
-      nearMiss: null,
-    };
-
+    const events = { playerHit: null, nearMiss: null };
     if (this.hitCooldown > 0) this.hitCooldown = Math.max(0, this.hitCooldown - dt);
 
     const totalL = this.track.totalLength;
@@ -326,10 +487,8 @@ export class TrafficManager {
     for (const v of this.vehicles) {
       if (v.hitCooldown > 0) v.hitCooldown = Math.max(0, v.hitCooldown - dt);
 
-      // Advance along spline
       v.u += (v.dir * v.speed * dt) / totalL;
 
-      // Recycle smoothly ahead of player so Karachi roads stay dense everywhere
       const relMeters = (v.u - player.u) * totalL;
       if (relMeters < -90 || v.u < 0.02 || v.u > 0.97) {
         const spawnAheadM = 135 + Math.random() * 240;
@@ -338,14 +497,13 @@ export class TrafficManager {
           v.u = nextU;
           v.nearMissed = false;
           v.spinOffset = 0;
-          v.lateral = v.dir * (1.9 + Math.random() * 3.4);
+          v.lateral = v.dir * (2.0 + Math.random() * 3.3);
           v.targetLane = v.lateral;
         } else {
           v.u = 0.05 + Math.random() * 0.25;
         }
       }
 
-      // Handle swerve recovery / spinning wobble after bump
       const prevLat = v.lateral;
       if (v.swerveTimer > 0) {
         v.swerveTimer -= dt;
@@ -355,7 +513,6 @@ export class TrafficManager {
       }
       v.spinOffset = THREE.MathUtils.lerp(v.spinOffset, 0, Math.min(1, dt * 3.2));
 
-      // Bike curve lean + spinning spoked wheels!
       if (v.spec.type === 'bike') {
         const fPrev = this.track.getFrameAt(Math.max(0, v.u - 0.006));
         const fNext = this.track.getFrameAt(Math.min(1, v.u + 0.006));
@@ -369,13 +526,9 @@ export class TrafficManager {
         }
       }
 
-      // Cull distant traffic hidden inside golden haze to keep draw calls <100 at 60 FPS!
-      v.mesh.visible = Math.abs(v.u - player.u) * totalL < 175;
-      if (v.mesh.visible) {
-        this.syncMesh(v);
-      }
+      v.mesh.visible = Math.abs(v.u - player.u) * totalL < 180;
+      if (v.mesh.visible) this.syncMesh(v);
 
-      // --- Player Collision & Near-Miss Check ---
       const pLongDist = Math.abs(player.u - v.u) * totalL;
       const pLatDist = player.lateral - v.lateral;
       const pAbsLat = Math.abs(pLatDist);
@@ -391,7 +544,6 @@ export class TrafficManager {
         const jolt = isHeavy ? 3.8 : 2.3;
 
         player.applyImpulse(pushSign * (isHeavy ? 6.5 : 4.2), speedKeep, jolt);
-        // Knock traffic vehicle aside!
         v.lateral = THREE.MathUtils.clamp(v.lateral - pushSign * (isHeavy ? 1.1 : 2.6), -roadLimit, roadLimit);
         v.spinOffset = -pushSign * (isHeavy ? 0.22 : 0.75);
         v.nearMissed = true;
@@ -412,7 +564,6 @@ export class TrafficManager {
         events.nearMiss = { label: v.spec.label };
       }
 
-      // --- AI Racer Traffic Collision Check ---
       for (const ai of aiRacers) {
         const aLong = Math.abs(ai.u - v.u) * totalL;
         const aLat = ai.lateral - v.lateral;
