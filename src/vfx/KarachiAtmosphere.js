@@ -288,6 +288,11 @@ export class KarachiAtmosphere {
     this.engine = engine;
     this.presetId = 'GOLDEN_HOUR';
     this.glowEnabled = true;
+    this._transition = null;
+    this._tmpColorA = new THREE.Color();
+    this._tmpColorB = new THREE.Color();
+    this._tmpVecA = new THREE.Vector3();
+    this._tmpVecB = new THREE.Vector3();
 
     const geo = new THREE.SphereGeometry(560, 32, 20);
     this.skyMat = new THREE.ShaderMaterial({
@@ -321,42 +326,73 @@ export class KarachiAtmosphere {
   }
 
   applyPreset(presetId) {
+    this._transition = null;
     const p = TIME_PRESETS[presetId] || TIME_PRESETS.GOLDEN_HOUR;
     this.presetId = p.id;
+    this._applyBlended(p, p, 1.0);
+  }
 
-    // Update procedural Rayleigh + Mie Sky Dome
-    this.skyMat.uniforms.uHorizonColor.value.set(p.skyHorizon);
-    this.skyMat.uniforms.uMidSkyColor.value.set(p.skyMid);
-    this.skyMat.uniforms.uZenithColor.value.set(p.skyZenith);
-    this.skyMat.uniforms.uSunDiscColor.value.set(p.sunDiscColor);
-    this.skyMat.uniforms.uMieColor.value.set(p.mieColor);
-    this.skyMat.uniforms.uMieStrength.value = this.glowEnabled ? p.mieStrength : p.mieStrength * 0.25;
-    this.skyMat.uniforms.uDustBandColor.value.set(p.dustBandColor);
-    this.skyMat.uniforms.uDustBandStrength.value = this.glowEnabled ? p.dustBandStrength : p.dustBandStrength * 0.2;
-    this.skyMat.uniforms.uStarVisibility.value = p.starVisibility;
+  /** Smoothly glides sky, sun arc, stars, fog & lighting into a new Time of Day over durationSec! */
+  transitionToPreset(presetId, durationSec = 2.2) {
+    const target = TIME_PRESETS[presetId] || TIME_PRESETS.GOLDEN_HOUR;
+    const from = TIME_PRESETS[this.presetId] || TIME_PRESETS.GOLDEN_HOUR;
+    this.presetId = target.id;
+    if (from.id === target.id || durationSec <= 0.05) {
+      this._transition = null;
+      this._applyBlended(target, target, 1.0);
+      return;
+    }
+    this._transition = { from, to: target, elapsed: 0, duration: durationSec };
+  }
 
-    // Update shared world-wide scattering uniforms
-    ATMOS_UNIFORMS.uSunDir.value.set(p.sunDir[0], p.sunDir[1], p.sunDir[2]).normalize();
-    ATMOS_UNIFORMS.uSunColor.value.set(p.sunLightColor);
-    ATMOS_UNIFORMS.uRimColor.value.set(p.rimColor);
-    ATMOS_UNIFORMS.uRimStrength.value = this.glowEnabled ? p.rimStrength : 0.0;
-    ATMOS_UNIFORMS.uHazeColor.value.set(p.fogColor);
-    ATMOS_UNIFORMS.uHazeDensity.value = this.glowEnabled ? p.fogDensity : 0.0005;
+  _applyBlended(a, b, rawT) {
+    const t = rawT * rawT * (3 - 2 * rawT); // smoothstep easing
+    const lerpCol = (targetCol, hexA, hexB) => {
+      this._tmpColorA.set(hexA);
+      this._tmpColorB.set(hexB);
+      targetCol.copy(this._tmpColorA).lerp(this._tmpColorB, t);
+    };
+    const lerpNum = (nA, nB) => nA + (nB - nA) * t;
 
-    // Sync Three.js scene lighting, FogExp2 & exposure
-    this.engine.scene.background = new THREE.Color(p.skyHorizon);
-    this.engine.scene.fog.color.set(p.fogColor);
-    this.engine.scene.fog.density = this.glowEnabled ? p.fogDensity : 0.0005;
+    lerpCol(this.skyMat.uniforms.uHorizonColor.value, a.skyHorizon, b.skyHorizon);
+    lerpCol(this.skyMat.uniforms.uMidSkyColor.value, a.skyMid, b.skyMid);
+    lerpCol(this.skyMat.uniforms.uZenithColor.value, a.skyZenith, b.skyZenith);
+    lerpCol(this.skyMat.uniforms.uSunDiscColor.value, a.sunDiscColor, b.sunDiscColor);
+    lerpCol(this.skyMat.uniforms.uMieColor.value, a.mieColor, b.mieColor);
+    const mieStr = lerpNum(a.mieStrength, b.mieStrength);
+    this.skyMat.uniforms.uMieStrength.value = this.glowEnabled ? mieStr : mieStr * 0.25;
+    lerpCol(this.skyMat.uniforms.uDustBandColor.value, a.dustBandColor, b.dustBandColor);
+    const dustStr = lerpNum(a.dustBandStrength, b.dustBandStrength);
+    this.skyMat.uniforms.uDustBandStrength.value = this.glowEnabled ? dustStr : dustStr * 0.2;
+    this.skyMat.uniforms.uStarVisibility.value = lerpNum(a.starVisibility, b.starVisibility);
+
+    this._tmpVecA.set(a.sunDir[0], a.sunDir[1], a.sunDir[2]).normalize();
+    this._tmpVecB.set(b.sunDir[0], b.sunDir[1], b.sunDir[2]).normalize();
+    ATMOS_UNIFORMS.uSunDir.value.copy(this._tmpVecA).lerp(this._tmpVecB, t).normalize();
+    lerpCol(ATMOS_UNIFORMS.uSunColor.value, a.sunLightColor, b.sunLightColor);
+    lerpCol(ATMOS_UNIFORMS.uRimColor.value, a.rimColor, b.rimColor);
+    ATMOS_UNIFORMS.uRimStrength.value = this.glowEnabled ? lerpNum(a.rimStrength, b.rimStrength) : 0.0;
+    lerpCol(ATMOS_UNIFORMS.uHazeColor.value, a.fogColor, b.fogColor);
+    const fogDens = lerpNum(a.fogDensity, b.fogDensity);
+    ATMOS_UNIFORMS.uHazeDensity.value = this.glowEnabled ? fogDens : 0.0005;
+
+    if (!this.engine.scene.background || !this.engine.scene.background.isColor) {
+      this.engine.scene.background = new THREE.Color(b.skyHorizon);
+    }
+    lerpCol(this.engine.scene.background, a.skyHorizon, b.skyHorizon);
+    lerpCol(this.engine.scene.fog.color, a.fogColor, b.fogColor);
+    this.engine.scene.fog.density = this.glowEnabled ? fogDens : 0.0005;
 
     this.engine.sunDir.copy(ATMOS_UNIFORMS.uSunDir.value);
-    this.engine.sunLight.color.set(p.sunLightColor);
-    this.engine.sunLight.intensity = p.sunLightIntensity;
-    this.engine.hemiLight.color.set(p.hemiSky);
-    this.engine.hemiLight.groundColor.set(p.hemiGround);
-    this.engine.hemiLight.intensity = p.hemiIntensity;
-    this.engine.fillLight.color.set(p.fillColor);
-    this.engine.fillLight.intensity = p.fillIntensity;
-    this.engine.renderer.toneMappingExposure = this.glowEnabled ? p.exposure : Math.max(0.95, p.exposure - 0.1);
+    lerpCol(this.engine.sunLight.color, a.sunLightColor, b.sunLightColor);
+    this.engine.sunLight.intensity = lerpNum(a.sunLightIntensity, b.sunLightIntensity);
+    lerpCol(this.engine.hemiLight.color, a.hemiSky, b.hemiSky);
+    lerpCol(this.engine.hemiLight.groundColor, a.hemiGround, b.hemiGround);
+    this.engine.hemiLight.intensity = lerpNum(a.hemiIntensity, b.hemiIntensity);
+    lerpCol(this.engine.fillLight.color, a.fillColor, b.fillColor);
+    this.engine.fillLight.intensity = lerpNum(a.fillIntensity, b.fillIntensity);
+    const exp = lerpNum(a.exposure, b.exposure);
+    this.engine.renderer.toneMappingExposure = this.glowEnabled ? exp : Math.max(0.95, exp - 0.1);
   }
 
   setGlowEnabled(flag) {
@@ -368,8 +404,14 @@ export class KarachiAtmosphere {
     return TIME_PRESETS[this.presetId] || TIME_PRESETS.GOLDEN_HOUR;
   }
 
-  /** Keep sky dome centered on camera so horizon never parallax-shifts or clips. */
-  update(cameraPos) {
+  /** Keep sky dome centered on camera and advance any smooth Time-of-Day transition. */
+  update(cameraPos, dt = 0.016) {
     this.skyDome.position.copy(cameraPos);
+    if (this._transition) {
+      this._transition.elapsed += dt;
+      const frac = Math.min(1, this._transition.elapsed / this._transition.duration);
+      this._applyBlended(this._transition.from, this._transition.to, frac);
+      if (frac >= 1) this._transition = null;
+    }
   }
 }

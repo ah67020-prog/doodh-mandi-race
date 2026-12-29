@@ -264,6 +264,12 @@ export class VisualStack {
     this.engine.setColorGradeForTime(timeId);
   }
 
+  transitionTimePreset(timeId, durationSec = 2.2) {
+    this.atmosphere.transitionToPreset(timeId, durationSec);
+    this.truckLights.setTimePreset(timeId);
+    this.engine.setColorGradeForTime(timeId);
+  }
+
   /**
    * "Record Progression Mode" (Hotkey 'P'):
    * Strips down to bare geometry then reveals Realism Upgrades 1 -> 12 one-by-one with bold banners!
@@ -301,7 +307,7 @@ export class VisualStack {
   }
 
   update(anchorPos, dt = 0.016) {
-    this.atmosphere.update(this.engine.camera.position);
+    this.atmosphere.update(this.engine.camera.position, dt);
     this.truckLights.update(dt, this.engine.camera);
 
     // Step through Showcase Progression Reel (1..12) cleanly

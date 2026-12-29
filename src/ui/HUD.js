@@ -257,6 +257,15 @@ export class HUD {
     document.getElementById('btn-g-health-real')?.addEventListener('click', () => this.cb.onSetHealthMode?.(true));
     document.getElementById('btn-g-health-inv')?.addEventListener('click', () => this.cb.onSetHealthMode?.(false));
     document.getElementById('btn-toggle-health-mode')?.addEventListener('click', () => this.cb.onToggleHealthMode?.());
+    document.getElementById('btn-toggle-dyn-time')?.addEventListener('click', () => this.cb.onToggleDynamicTime?.());
+  }
+
+  syncDynamicTimeUI(enabled) {
+    const btn = document.getElementById('btn-toggle-dyn-time');
+    if (btn) {
+      btn.classList.toggle('active', Boolean(enabled));
+      btn.textContent = enabled ? '🕒 Auto Sky (15s): ON' : '🕒 Auto Sky (15s): OFF';
+    }
   }
 
   syncHealthModeUI(enabled) {

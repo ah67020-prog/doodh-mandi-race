@@ -122,6 +122,7 @@ const state = {
   cameraModeIdx: 0,
   autoGas: false, // Manual GAS pedal by default so GAS / BRAKE / TURBO feel real (1-tap Auto-Gas toggle in HUD!)
   healthDamageEnabled: true, // Real progressive Health & Damage physics ON by default (toggleable in Garage/Settings!)
+  dynamicTimeOfDay: true, // Randomly glides between Golden Hour / Harsh Noon / Pre-Dawn Fajr every 15s during stages!
 };
 input.setAutoGas(state.autoGas);
 
@@ -170,6 +171,7 @@ let potholeCooldown = 0;
 let smokeTick = 0;
 let curbSparkTick = 0;
 let hitStopTimer = 0;
+let timeShiftTimer = 15.0;
 let topSpeedKmh = 0;
 
 // Unlock procedural Web Audio on first gesture (strictly NO background music)
@@ -242,8 +244,18 @@ const hud = new HUD({
   },
   onSelectTimeOfDay: (timeId) => {
     state.timeOfDay = timeId;
+    timeShiftTimer = 15.0;
     visualStack.applyTimePreset(timeId);
     hud.renderGarageOptions(state);
+  },
+  onToggleDynamicTime: () => {
+    state.dynamicTimeOfDay = !state.dynamicTimeOfDay;
+    timeShiftTimer = 15.0;
+    hud.syncDynamicTimeUI(state.dynamicTimeOfDay);
+    hud.showToast(
+      state.dynamicTimeOfDay ? '🕒 DYNAMIC SKY (15s): ON' : '🕒 DYNAMIC SKY (15s): OFF (Locked)',
+      'bonus'
+    );
   },
   onCycleTimeOfDay: () => {
     const keys = Object.keys(TIME_PRESETS);
@@ -299,6 +311,7 @@ const hud = new HUD({
 hud.initMiniMap(track);
 hud.syncAutoGasUI(state.autoGas);
 hud.syncHealthModeUI(state.healthDamageEnabled);
+hud.syncDynamicTimeUI(state.dynamicTimeOfDay);
 
 function applyInspectPreset(angleId) {
   truckOrbit.autoSpin = false;
@@ -706,6 +719,7 @@ function startRaceCountdown() {
   audio.unlock();
   mapBeaconGroup.visible = false;
   raceElapsed = 0;
+  timeShiftTimer = 15.0;
   topSpeedKmh = 0;
   raceFpsSamples = [];
   raceDcSamples = [];
@@ -1279,7 +1293,23 @@ function animate() {
       }
 
       const racing = state.screen === 'RACING';
-      if (racing) raceElapsed += dt;
+      if (racing) {
+        raceElapsed += dt;
+        // Randomly transition Time of Day smoothly every 15 seconds across stages!
+        if (state.dynamicTimeOfDay && !visualStack.showcaseActive) {
+          timeShiftTimer -= dt;
+          if (timeShiftTimer <= 0) {
+            timeShiftTimer = 15.0;
+            const choices = Object.keys(TIME_PRESETS).filter((k) => k !== state.timeOfDay);
+            const nextTimeId = choices[Math.floor(Math.random() * choices.length)] || 'GOLDEN_HOUR';
+            state.timeOfDay = nextTimeId;
+            visualStack.transitionTimePreset(nextTimeId, 2.2);
+            hud.renderGarageOptions(state);
+            const ico = nextTimeId === 'KARACHI_NOON' ? '☀️' : nextTimeId === 'FAJR_DAWN' ? '🌙' : '🌅';
+            hud.showToast(`${ico} TIME SHIFT: ${TIME_PRESETS[nextTimeId].label}!`, 'bonus');
+          }
+        }
+      }
 
       const wasDrafting = player.isDrafting;
       player.update(dt, raceElapsed, racing, aiRacers);
