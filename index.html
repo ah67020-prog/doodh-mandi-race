@@ -403,7 +403,47 @@
       padding: 20px 24px; text-align: center; display: none; width: min(360px, 92vw);
     }
     .banner h2 { font-size: 22px; color: var(--gold); margin-bottom: 6px; }
-    #finish-table { margin: 12px 0; padding: 8px 12px; background: rgba(30,41,59,0.75); border-radius: 10px; }
+    #finish-table { margin: 10px 0; padding: 8px 12px; background: rgba(30,41,59,0.75); border-radius: 10px; }
+
+    /* =====================================================================
+       3D CHAMPION VICTORY SHOWCASE (Unobstructed 360° View of Winning Mazda!)
+       ===================================================================== */
+    #victory-overlay {
+      position: fixed; inset: 0; z-index: 29; display: none;
+      flex-direction: column; justify-content: space-between;
+      padding: calc(14px + var(--safe-t)) calc(14px + var(--safe-r)) calc(16px + var(--safe-b)) calc(14px + var(--safe-l));
+      pointer-events: none;
+      background: linear-gradient(180deg, rgba(10,16,30,0.82) 0%, rgba(10,16,30,0.03) 26%, rgba(10,16,30,0.03) 72%, rgba(10,16,30,0.88) 100%);
+    }
+    .victory-top {
+      pointer-events: auto; display: flex; flex-wrap: wrap; align-items: center;
+      justify-content: space-between; gap: 10px;
+      background: rgba(11, 17, 32, 0.82); backdrop-filter: blur(10px);
+      border: 2px solid var(--gold); border-radius: 16px; padding: 10px 16px;
+      box-shadow: 0 10px 30px rgba(245, 158, 11, 0.28);
+    }
+    .victory-crown {
+      font-size: clamp(18px, 4.2vw, 28px); font-weight: 900; letter-spacing: 0.5px;
+      background: linear-gradient(90deg, #fef08a, #fbbf24, #fb923c);
+      -webkit-background-clip: text; -webkit-text-fill-color: transparent;
+    }
+    .victory-sub { font-size: clamp(10px, 2.2vw, 12px); color: #e2e8f0; margin-top: 2px; font-weight: 700; }
+    .victory-standings-card {
+      pointer-events: auto; align-self: flex-start; margin-top: 8px;
+      background: rgba(11, 17, 32, 0.84); backdrop-filter: blur(10px);
+      border: 1px solid rgba(251, 191, 36, 0.45); border-radius: 14px;
+      padding: 10px 14px; min-width: 210px; max-width: 92vw; display: none;
+    }
+    .victory-standings-card.open { display: block; }
+    .victory-bottom {
+      pointer-events: auto; display: flex; flex-direction: column; align-items: center; gap: 8px;
+    }
+    .victory-angles {
+      display: flex; flex-wrap: wrap; justify-content: center; gap: 6px;
+      background: rgba(11, 17, 32, 0.82); backdrop-filter: blur(8px);
+      border: 1px solid rgba(251, 191, 36, 0.35); border-radius: 14px; padding: 7px 10px;
+    }
+    .victory-actions { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 
     /* Bold Centered Showcase Progression Banner ('P' Hotkey) */
     #showcase-banner {
@@ -691,16 +731,41 @@
     </div>
   </div>
 
-  <!-- 6. POST-RACE PODIUM -->
-  <div class="banner" id="finish-banner">
-    <h2 id="finish-title">FINISH!</h2>
-    <p id="finish-sub" style="font-size:12px; color:#cbd5e1;"></p>
-    <div id="finish-table"></div>
-    <div style="display:flex; justify-content:center; gap:8px; margin-top:10px;">
-      <button id="btn-race-again" class="primary-cta" style="padding:9px 16px; font-size:13px;">↻ Race Again</button>
-      <button id="btn-finish-garage" style="padding:9px 14px; font-size:13px;">🏠 Home</button>
+  <!-- 6. 3D CHAMPION VICTORY SHOWCASE (Winning Mazda 360° Spotlight!) -->
+  <div id="victory-overlay">
+    <div>
+      <div class="victory-top">
+        <div>
+          <div class="victory-crown" id="victory-title">🏆 P1 BEST MAZDA CHAMPION!</div>
+          <div class="victory-sub" id="victory-sub"></div>
+        </div>
+        <div style="display:flex; gap:6px; align-items:center;">
+          <button id="btn-victory-standings">📊 P1–P6 Results</button>
+        </div>
+      </div>
+      <div class="victory-standings-card" id="victory-standings-card">
+        <div style="font-size:11px; font-weight:900; color:#fbbf24; margin-bottom:6px; letter-spacing:0.5px;">FINAL KARACHI MANDI STANDINGS</div>
+        <div id="finish-table"></div>
+      </div>
+    </div>
+
+    <div class="victory-bottom">
+      <div class="home-hint">🏆 Drag / Swipe 360° Around The Winning Mazda • Scroll / Pinch to Zoom</div>
+      <div class="victory-angles">
+        <button data-vangle="front34">Front 3/4</button>
+        <button data-vangle="front">Front</button>
+        <button data-vangle="sideL">Side</button>
+        <button data-vangle="rear">Rear Cans</button>
+        <button data-vangle="tire">Wheel Close-Up</button>
+        <button id="btn-victory-auto" class="active">Auto-Spin</button>
+      </div>
+      <div class="victory-actions">
+        <button id="btn-race-again" class="primary-cta" style="padding:11px 22px; font-size:14px;">↻ RACE AGAIN</button>
+        <button id="btn-finish-garage" style="padding:11px 18px; font-size:14px; border-color:#fbbf24;">🏠 HOME</button>
+      </div>
     </div>
   </div>
+  <div class="banner" id="finish-banner" style="display:none;"></div>
 
   <script type="module" src="/src/main.js"></script>
 </body>

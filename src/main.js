@@ -117,6 +117,9 @@ const mapBeacons = [];
 let player = null;
 let aiRacers = [];
 let allRacers = [];
+let victoryTruckRoot = null;
+let victoryFocusPos = new THREE.Vector3();
+let victoryFireworkTick = 0;
 let bakedPreviewRoot = null;
 let bakedAnimator = null;
 let raceElapsed = 0;
@@ -466,7 +469,68 @@ function spawnGrid() {
   visualStack.applyAllLayers();
 }
 
+function clearVictoryShowcase() {
+  if (victoryTruckRoot) {
+    engine.scene.remove(victoryTruckRoot);
+    victoryTruckRoot = null;
+  }
+  for (const r of allRacers) {
+    if (r?.truck?.root) r.truck.root.visible = true;
+  }
+}
+
+async function enterVictoryShowcase() {
+  if (state.screen === 'VICTORY') return;
+  state.screen = 'VICTORY';
+  mapBeaconGroup.visible = false;
+
+  const sorted = [...allRacers].sort((a, b) => b.u - a.u);
+  const winnerRacer = sorted[0] || player;
+  const winnerCfg = winnerRacer.truck.config;
+  const myRank = sorted.indexOf(player) + 1;
+
+  // Hide raced trucks and stage the FULL AAA HERO winning Mazda right at the Karachi Milk Mandi Finish Gantry!
+  clearVictoryShowcase();
+  for (const r of allRacers) {
+    if (r?.truck?.root) r.truck.root.visible = false;
+  }
+
+  if (winnerCfg.customGlb) {
+    await factory.ensureLoaded(winnerCfg.customGlb).catch(() => {});
+  }
+  const heroWinner = factory.createTruck(winnerCfg, {
+    showNameplate: false,
+    frontModOverride: winnerRacer === player ? state.frontMod : winnerCfg.frontMod,
+    useLod: false,
+  });
+  victoryTruckRoot = heroWinner.root;
+
+  const fEnd = track.getFrameAt(0.982);
+  victoryFocusPos.copy(fEnd.pos);
+  victoryTruckRoot.position.set(fEnd.pos.x, fEnd.pos.y + 0.04, fEnd.pos.z);
+  const lookTarget = fEnd.pos.clone().add(fEnd.tangent);
+  const m = new THREE.Matrix4().lookAt(fEnd.pos, lookTarget, fEnd.normal);
+  victoryTruckRoot.quaternion.setFromRotationMatrix(m);
+  engine.scene.add(victoryTruckRoot);
+
+  // Set glamorous low hero 360° orbit angle around the Best Mazda!
+  truckOrbit.yaw = 2.45;
+  truckOrbit.pitch = 0.22;
+  truckOrbit.dist = isMobileViewport ? 8.0 : 6.6;
+  truckOrbit.targetY = 1.35;
+  truckOrbit.autoSpin = true;
+  document.getElementById('btn-victory-auto')?.classList.add('active');
+
+  // Celebratory pressure horn + golden sparkles burst!
+  audio.playPressureHorn();
+  damageVfx.spawnSparks(victoryFocusPos.clone().add(new THREE.Vector3(0, 3.2, 0)), 36, 1.3, 0xfde047);
+  victoryFireworkTick = 0.7;
+
+  hud.showVictoryShowcase(winnerCfg, myRank, player, sorted, topSpeedKmh);
+}
+
 function resetRaceEntities() {
+  clearVictoryShowcase();
   if (player) player.reset();
   aiRacers.forEach((ai) => ai.reset());
   traffic.reset();
@@ -849,6 +913,42 @@ function animate() {
       dustParticles.update(dt, player, [], track);
       planarWater.update(dt, player.worldPos, engine.scene.fog);
       visualStack.update(player.worldPos, dt);
+    } else if (state.screen === 'VICTORY') {
+      engine.setSpeedBlur(0);
+      // 360° Interactive Champion Spotlight Orbit around the Winning Best Mazda!
+      if (orb.dragging || Math.abs(orb.yaw) > 0.0001 || Math.abs(orb.pitch) > 0.0001) {
+        truckOrbit.yaw += orb.yaw;
+        truckOrbit.pitch = THREE.MathUtils.clamp(truckOrbit.pitch + orb.pitch, 0.05, 1.32);
+      } else if (truckOrbit.autoSpin) {
+        truckOrbit.yaw += dt * 0.42;
+      }
+      if (Math.abs(orb.zoom) > 0.0001) {
+        truckOrbit.dist = THREE.MathUtils.clamp(truckOrbit.dist + orb.zoom * 0.45, 3.0, 14.0);
+      }
+
+      const cosP = Math.cos(truckOrbit.pitch);
+      const sinP = Math.sin(truckOrbit.pitch);
+      engine.camera.fov = THREE.MathUtils.lerp(engine.camera.fov, isMobileViewport ? 54 : 46, Math.min(1, dt * 6));
+      engine.camera.updateProjectionMatrix();
+      engine.camera.position.set(
+        victoryFocusPos.x + Math.sin(truckOrbit.yaw) * cosP * truckOrbit.dist,
+        victoryFocusPos.y + truckOrbit.targetY + sinP * truckOrbit.dist,
+        victoryFocusPos.z + Math.cos(truckOrbit.yaw) * cosP * truckOrbit.dist
+      );
+      engine.camera.lookAt(victoryFocusPos.x, victoryFocusPos.y + truckOrbit.targetY, victoryFocusPos.z);
+
+      // Periodic golden celebratory spark bursts above the winning Mazda!
+      victoryFireworkTick -= dt;
+      if (victoryFireworkTick <= 0) {
+        victoryFireworkTick = 1.15;
+        const burstPos = victoryFocusPos
+          .clone()
+          .add(new THREE.Vector3((Math.random() - 0.5) * 4.5, 3.6 + Math.random() * 1.4, (Math.random() - 0.5) * 4.5));
+        damageVfx.spawnSparks(burstPos, 24, 1.15, Math.random() < 0.5 ? 0xfde047 : 0xf97316);
+      }
+      damageVfx.update(dt, engine.camera, []);
+      engine.updateSunAnchor(victoryFocusPos);
+      visualStack.update(victoryFocusPos, dt);
     } else if (state.screen === 'MAP_VIEW') {
       engine.setSpeedBlur(0);
       // Full Interactive 3D Map Explorer Camera (orbit + pan + zoom over entire 2.6 km Karachi map!)
@@ -1101,6 +1201,9 @@ function animate() {
 
       engine.updateSunAnchor(player.worldPos);
       hud.updateRaceHud(player, allRacers, raceElapsed, topSpeedKmh);
+      if (player.finished) {
+        enterVictoryShowcase();
+      }
     }
   }
 
@@ -1112,6 +1215,7 @@ window.__doodhRace = {
   openGarage,
   openInspect,
   openMapView,
+  previewVictory: () => enterVictoryShowcase(),
   cycleRaceCamera,
   startRace: startRaceCountdown,
   setLookBack: (flag) => {

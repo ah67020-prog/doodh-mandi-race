@@ -14,6 +14,10 @@ export class HUD {
     this.garageOverlay = document.getElementById('garage-overlay');
     this.inspectOverlay = document.getElementById('inspect-overlay');
     this.mapviewOverlay = document.getElementById('mapview-overlay');
+    this.victoryOverlay = document.getElementById('victory-overlay');
+    this.victoryTitleEl = document.getElementById('victory-title');
+    this.victorySubEl = document.getElementById('victory-sub');
+    this.victoryStandingsCard = document.getElementById('victory-standings-card');
     this.raceHud = document.getElementById('race-hud');
     this.countdownEl = document.getElementById('countdown-overlay');
 
@@ -166,7 +170,7 @@ export class HUD {
     document.getElementById('btn-garage-map')?.addEventListener('click', () => this.cb.onOpenMapView());
     document.getElementById('btn-start-race')?.addEventListener('click', () => this.cb.onStartRace());
 
-    // 360° Inspector buttons
+    // 360° Inspector & Victory 3D Angle buttons
     document.getElementById('btn-inspect-back')?.addEventListener('click', () => this.cb.onCloseViewer?.());
     document.getElementById('btn-inspect-race')?.addEventListener('click', () => this.cb.onStartRace());
     document.getElementById('btn-inspect-auto')?.addEventListener('click', (e) => {
@@ -175,6 +179,17 @@ export class HUD {
     });
     document.querySelectorAll('#inspect-overlay [data-angle]').forEach((btn) => {
       btn.addEventListener('click', () => this.cb.onInspectPreset?.(btn.dataset.angle));
+    });
+    document.getElementById('btn-victory-auto')?.addEventListener('click', (e) => {
+      const on = this.cb.onToggleInspectAuto?.();
+      e.currentTarget.classList.toggle('active', Boolean(on));
+    });
+    document.querySelectorAll('#victory-overlay [data-vangle]').forEach((btn) => {
+      btn.addEventListener('click', () => this.cb.onInspectPreset?.(btn.dataset.vangle));
+    });
+    document.getElementById('btn-victory-standings')?.addEventListener('click', (e) => {
+      this.victoryStandingsCard?.classList.toggle('open');
+      e.currentTarget.classList.toggle('active', Boolean(this.victoryStandingsCard?.classList.contains('open')));
     });
 
     // 3D Map Viewer buttons
@@ -264,9 +279,38 @@ export class HUD {
     this.garageOverlay.style.display = screen === 'GARAGE' ? 'flex' : 'none';
     this.inspectOverlay.style.display = screen === 'INSPECT' ? 'flex' : 'none';
     this.mapviewOverlay.style.display = screen === 'MAP_VIEW' ? 'flex' : 'none';
+    if (this.victoryOverlay) this.victoryOverlay.style.display = screen === 'VICTORY' ? 'flex' : 'none';
     const isRace = screen === 'COUNTDOWN' || screen === 'RACING';
     this.raceHud.style.display = isRace ? 'block' : 'none';
-    if (!isRace) this.finishBanner.style.display = 'none';
+    if (screen !== 'VICTORY' && this.victoryStandingsCard) {
+      this.victoryStandingsCard.classList.remove('open');
+    }
+  }
+
+  showVictoryShowcase(winnerCfg, myRank, player, sorted, topSpeedKmh) {
+    this.setScreen('VICTORY');
+    if (this.victoryTitleEl) {
+      this.victoryTitleEl.textContent =
+        myRank === 1
+          ? `🏆 P1 BEST MAZDA — ${winnerCfg.name} WINS!`
+          : `🏆 BEST MAZDA: ${winnerCfg.name} (You Finished P${myRank})`;
+    }
+    if (this.victorySubEl) {
+      this.victorySubEl.textContent =
+        `Time: ${player.finishTime.toFixed(1)}s • Top Speed: ${topSpeedKmh} km/h • Health: ${Math.round(player.health)}% • Cans Spilled: ${player.spilledCans}`;
+    }
+    if (this.finishTable) {
+      this.finishTable.innerHTML = sorted
+        .map(
+          (r, i) =>
+            `<div class="st-row${r === player ? ' me' : ''}"><span>${i === 0 ? '🏆 ' : ''}P${i + 1} ${r.truck.config.shortName}</span><span>${Math.round(r.u * 100)}%</span></div>`
+        )
+        .join('');
+    }
+    // Show standings card expanded by default on wide desktop, tucked neatly behind button on mobile so 3D truck shines!
+    if (this.victoryStandingsCard) {
+      this.victoryStandingsCard.classList.toggle('open', window.innerWidth >= 900);
+    }
   }
 
   updateCameraLabel(label) {
@@ -548,18 +592,6 @@ export class HUD {
     if (this.fxHitEl) {
       this.fxHitEl.style.opacity =
         player.hitShakeTimer > 0 ? String(Math.min(0.85, player.hitShakeTimer * 2.1)) : '0';
-    }
-
-    if (player.finished && this.finishBanner.style.display !== 'block') {
-      this.finishBanner.style.display = 'block';
-      this.finishTitle.textContent = myRank === 1 ? '🏆 P1 — DOODH MANDI CHAMPION!' : `FINISHED P${myRank}!`;
-      this.finishSub.textContent = `Time: ${player.finishTime.toFixed(1)}s • Top Speed: ${topSpeedKmh} km/h • Cans Spilled: ${player.spilledCans}`;
-      this.finishTable.innerHTML = sorted
-        .map(
-          (r, i) =>
-            `<div class="st-row${r === player ? ' me' : ''}"><span>P${i + 1} ${r.truck.config.shortName}</span><span>${Math.round(r.u * 100)}%</span></div>`
-        )
-        .join('');
     }
   }
 }
