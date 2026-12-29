@@ -181,7 +181,7 @@ export class PlanarWater {
     this.group.name = 'PlanarCanalReflection';
 
     this.waterY = -0.11;
-    this.cullDistance = 250;
+    this.cullDistance = 150;
     this.enabled = true;
     this.isReflectorActive = false;
     this.reflector = null;
@@ -292,8 +292,23 @@ export class PlanarWater {
     this.reflector.rotation.x = -Math.PI / 2;
     this.reflector.position.set(0, this.waterY, 0);
     this.reflector.name = 'KarachiCanalReflector';
-    // Start culled until player approaches within 250m of Zone 2
+    // Start culled until player approaches within 150m of Zone 2
     this.reflector.visible = false;
+
+    // Performance boost for Zone 2 Canal: refresh rippling mirror at half-rate (30Hz) & cap reflection far-plane
+    // so distant Zone 1/Zone 3 buildings aren't redrawn twice inside the water pass!
+    const origOnBeforeRender = this.reflector.onBeforeRender;
+    let reflFrame = 0;
+    this.reflector.onBeforeRender = (renderer, scene, camera, geometry, material, group) => {
+      reflFrame++;
+      if (reflFrame % 2 === 0) return;
+      const savedFar = camera.far;
+      camera.far = Math.min(savedFar, 210);
+      camera.updateProjectionMatrix();
+      origOnBeforeRender.call(this.reflector, renderer, scene, camera, geometry, material, group);
+      camera.far = savedFar;
+      camera.updateProjectionMatrix();
+    };
 
     this.group.add(this.reflector);
     this.syncFallbackWater(true);

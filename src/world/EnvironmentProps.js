@@ -1231,10 +1231,10 @@ export class EnvironmentProps {
       ctx.lineWidth = 10;
       ctx.strokeRect(8, 8, 1008, 160);
       ctx.fillStyle = '#ffffff';
-      ctx.font = '900 44px system-ui, Impact, sans-serif';
+      ctx.font = '900 42px system-ui, Impact, sans-serif';
       ctx.textAlign = 'center';
       ctx.textBaseline = 'middle';
-      ctx.fillText(g.title, 512, 88);
+      ctx.fillText(g.title, 512, 88, 940);
 
       const tex = new THREE.CanvasTexture(c);
       tex.colorSpace = THREE.SRGBColorSpace;

@@ -568,7 +568,8 @@ export class TrafficManager {
         }
       }
 
-      v.mesh.visible = Math.abs(v.u - player.u) * totalL < 180;
+      const aheadSignedM = (v.u - player.u) * totalL;
+      v.mesh.visible = aheadSignedM > -22 && aheadSignedM < 135;
       if (v.mesh.visible) this.syncMesh(v);
 
       const pLongDist = Math.abs(player.u - v.u) * totalL;

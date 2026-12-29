@@ -178,20 +178,24 @@ export class AIRacer {
     }
     this.updateNameplate();
 
-    // Gentle competitive rubber-banding so all Karachi dairies battle closely
-    const gap = this.u - playerU; // >0 means AI ahead of player
-    let rubberMult = 1.0;
-    if (gap > 0.045) rubberMult = 0.90;
-    else if (gap < -0.035) rubberMult = 1.10;
+    // Thrilling wheel-to-wheel competitive rubber-banding so all 6 Karachi dairies battle closely!
+    const gap = this.u - playerU; // >0 means AI ahead of player (~0.01 = 26m)
+    let rubberMult = 0.96;
+    if (gap > 0.042) rubberMult = 0.68;      // >110m ahead -> ease off so player can reel them back in!
+    else if (gap > 0.018) rubberMult = 0.80; // >47m ahead -> tight pack tension
+    else if (gap < -0.042) rubberMult = 1.15;
+    else if (gap < -0.018) rubberMult = 1.08;
 
-    let targetSpeed = (stats.topSpeedKmh / 3.6) * rubberMult;
-    if (f.inWater) targetSpeed *= 0.87;
+    // Realistic heavy diesel launch ramp during first 4 seconds (no unfair instant rocket takeoff!)
+    const launchRamp = Math.min(1.0, 0.55 + (raceElapsedSec / 4.2) * 0.45);
+    let targetSpeed = (stats.topSpeedKmh / 3.6) * rubberMult * launchRamp;
+    if (f.inWater) targetSpeed *= 0.89;
     if (this.rolloverTimer > 0) targetSpeed = 2.5;
-    else if (this.slowTimer > 0 || this.flatTireTimer > 0) targetSpeed *= 0.56;
+    else if (this.slowTimer > 0 || this.flatTireTimer > 0) targetSpeed *= 0.58;
     if (this.finished) targetSpeed *= 0.5;
 
     const prevSpd = this.speed;
-    this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, Math.min(1, dt * 1.65));
+    this.speed = THREE.MathUtils.lerp(this.speed, targetSpeed, Math.min(1, dt * 1.15));
     const decel = (prevSpd - this.speed) / Math.max(dt, 0.008);
     const aiBraking = this.slowTimer > 0 || decel > 1.8 || (Math.abs(this.targetLane - this.lateral) > 2.2 && this.speed > 18);
     this.brakeIntensity = THREE.MathUtils.lerp(this.brakeIntensity, aiBraking ? 1.0 : 0.0, Math.min(1, dt * 10));

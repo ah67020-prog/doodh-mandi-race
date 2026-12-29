@@ -1178,7 +1178,11 @@ function animate() {
       const racing = state.screen === 'RACING';
       if (racing) raceElapsed += dt;
 
-      player.update(dt, raceElapsed, racing);
+      const wasDrafting = player.isDrafting;
+      player.update(dt, raceElapsed, racing, aiRacers);
+      if (racing && player.isDrafting && !wasDrafting && player.draftTimer > 0.35) {
+        hud.showToast('💨 SLIPSTREAM DRAFT! +SPEED & +TURBO!', 'bonus');
+      }
       topSpeedKmh = Math.max(topSpeedKmh, player.speedKmh);
 
       if (racing) {
@@ -1219,8 +1223,9 @@ function animate() {
           const speedDmg = Math.round((heavy ? 18 : 9) + Math.abs(player.speed) * (heavy ? 0.72 : 0.36));
           applyPlayerRealDamage(speedDmg, Math.random() < 0.5 ? -1 : 1, heavy, `CRASHED INTO ${trafficEvents.playerHit.label}`);
         } else if (trafficEvents.nearMiss) {
+          player.applyNearMissBoost();
           player.rage = Math.min(100, player.rage + 16);
-          hud.showToast(`NEAR MISS (${trafficEvents.nearMiss.label}) +TURBO & +RAGE!`, 'bonus');
+          hud.showToast(`⚡ NEAR MISS (${trafficEvents.nearMiss.label}) +SPEED SURGE & +TURBO!`, 'bonus');
         }
 
         pickups.update(

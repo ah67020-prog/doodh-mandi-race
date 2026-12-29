@@ -26,6 +26,9 @@ export class PlayerController {
     this.headingOffset = 0.0;  // visual yaw drift angle
     this.boostCharge = 100.0;  // 0..100 diesel turbo tank
     this.isBoosting = false;
+    this.isDrafting = false;
+    this.draftTimer = 0.0;
+    this.nearMissBurst = 0.0;
 
     // 6-Speed Diesel Gearbox & RPM
     this.gear = 1;
@@ -84,6 +87,10 @@ export class PlayerController {
     this.slipAngle = 0.0;
     this.headingOffset = 0.0;
     this.boostCharge = 100.0;
+    this.isBoosting = false;
+    this.isDrafting = false;
+    this.draftTimer = 0.0;
+    this.nearMissBurst = 0.0;
     this.gear = 1;
     this.rpm = 850;
     this.shiftDipTimer = 0.0;
@@ -199,36 +206,64 @@ export class PlayerController {
     }
   }
 
-  update(dt, raceElapsedSec, raceActive = true) {
+  /** Instant arcade speed surge + turbo refill when skimming past Karachi traffic! */
+  applyNearMissBoost() {
+    this.boostCharge = Math.min(100, this.boostCharge + 18);
+    this.nearMissBurst = 1.1;
+    this.speed = Math.min(this.speed + 2.4, 41.0);
+  }
+
+  update(dt, raceElapsedSec, raceActive = true, aiRacers = []) {
     const f = this.track.getFrameAt(this.u);
     const stats = this.truck.config.stats;
     const baseMaxMs = stats.topSpeedKmh / 3.6;
 
     // Realistic Karachi surface physics (tire grip, rolling resistance, hydroplaning, bump roughness)
     let tireGrip = 1.0;
-    let rollingDrag = 0.13;
+    let rollingDrag = 0.075;
     let surfaceRoughness = 0.32;
     if (f.zone.id === 'FARMS_DIRT') {
-      tireGrip = 0.78;
-      rollingDrag = 0.20;
-      surfaceRoughness = 0.82;
+      tireGrip = 0.84;
+      rollingDrag = 0.095;
+      surfaceRoughness = 0.78;
     } else if (f.inWater) {
-      tireGrip = 0.68;
-      rollingDrag = 0.38;
-      surfaceRoughness = 0.52;
+      tireGrip = 0.74;
+      rollingDrag = 0.165;
+      surfaceRoughness = 0.50;
     } else if (f.zone.id === 'BAZAAR_HIGHWAY') {
-      tireGrip = 1.12;
-      rollingDrag = 0.10;
+      tireGrip = 1.14;
+      rollingDrag = 0.060;
       surfaceRoughness = 0.18;
     }
 
     const absLat = Math.abs(this.lateral);
     const offRoad = absLat > f.roadHalfWidth - 0.55;
     if (offRoad) {
-      tireGrip *= 0.72;
-      rollingDrag += 0.45;
-      surfaceRoughness += 0.95;
+      tireGrip *= 0.76;
+      rollingDrag += 0.24;
+      surfaceRoughness += 0.90;
     }
+
+    // Slipstream Drafting behind any rival Mazda within 30m ahead in same lane!
+    let draftingNow = false;
+    if (raceActive && this.speed > 14 && aiRacers.length > 0) {
+      const totalL = this.track.totalLength;
+      for (const ai of aiRacers) {
+        const aheadM = (ai.u - this.u) * totalL;
+        if (aheadM > 4.5 && aheadM < 30.0 && Math.abs(ai.lateral - this.lateral) < 2.4) {
+          draftingNow = true;
+          break;
+        }
+      }
+    }
+    this.isDrafting = draftingNow;
+    if (draftingNow) {
+      this.draftTimer = Math.min(2.0, this.draftTimer + dt);
+      this.boostCharge = Math.min(100, this.boostCharge + 9 * dt);
+    } else {
+      this.draftTimer = Math.max(0, this.draftTimer - dt * 1.6);
+    }
+    if (this.nearMissBurst > 0) this.nearMissBurst = Math.max(0, this.nearMissBurst - dt);
 
     if (this.stallTimer > 0) this.stallTimer = Math.max(0, this.stallTimer - dt);
     if (this.fireTimer > 0) this.fireTimer = Math.max(0, this.fireTimer - dt);
@@ -350,26 +385,38 @@ export class PlayerController {
 
     const maxMs =
       baseMaxMs *
+      1.04 * // Player pulls all the way to full 110–114 km/h in G6 naturally!
       healthPerfMult *
-      (this.isBoosting ? 1.26 : 1.0) *
-      (f.inWater ? 0.85 : 1.0) *
-      (this.flatTireTimer > 0 ? 0.62 : 1.0);
+      (this.isBoosting ? 1.24 : 1.0) *
+      (this.isDrafting ? 1.09 : 1.0) *
+      (this.nearMissBurst > 0 ? 1.06 : 1.0) *
+      (f.inWater ? 0.90 : 1.0) *
+      (this.flatTireTimer > 0 ? 0.66 : 1.0);
 
-    // Commercial Diesel Torque Curve: huge torque in gears 1-3, steady heavy pull in gears 4-6!
+    // Commercial Diesel Torque Curve: punchy low-end pull in G1–G3 + sustained top-gear pull cleanly to G6!
     const gearRatio = typeof this.gear === 'number' ? GEAR_RATIOS[this.gear] : 2.8;
-    const shiftMult = this.shiftDipTimer > 0 ? 0.35 : 1.0;
-    const dieselTorque = THREE.MathUtils.clamp(0.45 + gearRatio * 0.26, 0.55, 1.38);
+    const shiftMult = this.shiftDipTimer > 0 ? 0.55 : 1.0;
+    const dieselTorque = THREE.MathUtils.clamp(0.72 + gearRatio * 0.22, 0.88, 1.48);
 
     if (throttle > 0) {
-      const topTaper = Math.max(0.22, 1.0 - Math.pow(Math.max(0, this.speed) / Math.max(1, maxMs), 1.6) * 0.78);
-      const accelForce = stats.accel * massFactor * dieselTorque * topTaper * shiftMult * (this.isBoosting ? 1.52 : 1.08);
+      // Smoothly taper only right near top speed so truck reaches full 110+ km/h (138+ km/h Turbo) instead of stalling at 77 km/h!
+      const speedFrac = Math.max(0, this.speed) / Math.max(1, maxMs);
+      const topTaper = Math.max(0.28, 1.0 - Math.pow(speedFrac, 2.6) * 0.62);
+      const accelForce =
+        stats.accel *
+        Math.min(1.18, Math.max(0.92, massFactor)) *
+        dieselTorque *
+        topTaper *
+        shiftMult *
+        (this.isBoosting ? 1.55 : 1.12) *
+        (this.isDrafting ? 1.14 : 1.0);
       this.speed += accelForce * dt;
     }
 
     // Real Heavy Commercial Braking (affected by cargo weight + surface grip!) + Smooth Reverse Gear ('R')
     if (brake > 0) {
       if (this.speed > 0.5) {
-        const brakeDecel = 31.0 * tireGrip * massFactor;
+        const brakeDecel = 33.0 * tireGrip * massFactor;
         this.speed = Math.max(0, this.speed - brakeDecel * dt);
       } else {
         // Engage Reverse Gear cleanly up to -11.0 m/s (~40 km/h)!
@@ -377,16 +424,16 @@ export class PlayerController {
       }
     }
 
-    // Realistic Engine Braking (Jake-brake compression drag when lifting off throttle) + Rolling/Aero Drag
-    const engineBrake = throttle === 0 && brake === 0 && Math.abs(this.speed) > 1.0 ? 1.85 : 0;
-    const aeroDrag = 0.0042 * this.speed * Math.abs(this.speed);
+    // Realistic Engine Braking + Balanced Rolling/Aero Drag (never caps natural G6 cruise below rated top speed!)
+    const engineBrake = throttle === 0 && brake === 0 && Math.abs(this.speed) > 1.0 ? 2.1 : 0;
+    const aeroDrag = 0.0018 * this.speed * Math.abs(this.speed);
     this.speed -= (this.speed * rollingDrag + aeroDrag + Math.sign(this.speed) * engineBrake) * dt;
     if (wrecked) this.speed = THREE.MathUtils.lerp(this.speed, 0, Math.min(1, dt * 2.4));
 
     if (this.speed > maxMs) {
-      this.speed = THREE.MathUtils.lerp(this.speed, maxMs, dt * 3.0);
+      this.speed = THREE.MathUtils.lerp(this.speed, maxMs, dt * 3.5);
     }
-    this.speed = THREE.MathUtils.clamp(this.speed, -11.0, maxMs * 1.18);
+    this.speed = THREE.MathUtils.clamp(this.speed, -11.0, maxMs * 1.15);
 
     // Dynamic brake-light intensity (lit during braking; reverse uses bright white Mat_Light_Reverse instead!)
     const decelRate = (this.prevSpeed - this.speed) / Math.max(dt, 0.008);
@@ -395,18 +442,18 @@ export class PlayerController {
       brakingForward ? 1.0 : decelRate > 3.2 && this.speed > 1.0 ? THREE.MathUtils.clamp((decelRate - 2.5) / 8.0, 0.35, 1.0) : 0.0;
     this.brakeIntensity = THREE.MathUtils.lerp(this.brakeIntensity, targetBrake, Math.min(1, dt * 14));
 
-    // Speed-Sensitive Commercial Steering + Natural Return-to-Center + Proper Reverse Steering!
-    const steerRate = Math.abs(steer) > 0.01 ? 7.5 : 10.5; // Fast natural return-to-center
+    // Crisp Speed-Sensitive Commercial Steering + Fast Return-to-Center + Proper Reverse Steering!
+    const steerRate = Math.abs(steer) > 0.01 ? 9.2 : 12.8;
     this.steerSmooth = THREE.MathUtils.lerp(this.steerSmooth, steer, Math.min(1, dt * steerRate));
 
-    const speedRatio = THREE.MathUtils.clamp(Math.abs(this.speed) / 30.0, 0, 1);
-    const speedSteerCurve = THREE.MathUtils.lerp(1.18, 0.64, speedRatio); // Nimble low-speed, planted highway stability!
-    const moveFactor = THREE.MathUtils.clamp(Math.abs(this.speed) / 6.0, 0.0, 1.0);
+    const speedRatio = THREE.MathUtils.clamp(Math.abs(this.speed) / 34.0, 0, 1);
+    const speedSteerCurve = THREE.MathUtils.lerp(1.22, 0.74, speedRatio);
+    const moveFactor = THREE.MathUtils.clamp(Math.abs(this.speed) / 5.5, 0.0, 1.0);
     const isReversing = this.speed < -0.25;
     const dirSign = isReversing ? -1 : 1;
 
-    const targetLatVel = this.steerSmooth * 11.4 * stats.handling * tireGrip * speedSteerCurve * moveFactor * dirSign;
-    const lateralGripResponse = (4.8 * tireGrip) * (0.85 + 0.15 * massFactor);
+    const targetLatVel = this.steerSmooth * 12.4 * stats.handling * tireGrip * speedSteerCurve * moveFactor * dirSign;
+    const lateralGripResponse = (5.8 * tireGrip) * (0.88 + 0.12 * massFactor);
     this.lateralVel = THREE.MathUtils.lerp(this.lateralVel, targetLatVel, Math.min(1, dt * lateralGripResponse));
     this.lateral += this.lateralVel * dt;
 

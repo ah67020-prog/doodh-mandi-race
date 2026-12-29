@@ -274,19 +274,20 @@ export class KarachiTruckCombatPhysics {
       }
     }
 
-    // 5. Animate NOS Exhaust Flames directly on Anchor_Exhaust_L / R
+    // 5. Animate NOS Exhaust Flames directly on Anchor_Exhaust_L / R (bold & visible during Turbo!)
     const nosOn = Boolean(input.nos);
     st.nosActive = nosOn;
     for (const fl of st.nosFlames) {
       fl.visible = nosOn;
       if (nosOn) {
-        const flicker = 0.80 + Math.random() * 0.50;
-        fl.scale.set(0.95, 0.95, flicker);
+        const flicker = 1.25 + Math.random() * 0.65;
+        fl.scale.set(1.45, 1.45, flicker);
       }
     }
 
-    // 6. Check if truck drives over any spilled milk puddle -> fishtail slip!
+    // 6. Check if truck drives over any spilled milk puddle -> fishtail slip (immune to own freshly dropped trap!)
     for (const p of this.puddles) {
+      if (p.ownerId === st.id && (p.age || 0) < 2.4) continue;
       if (st.root.position.distanceTo(p.pos) < p.radius + 1.0 && st.slipTimer <= 0) {
         st.slipTimer = 1.4;
         st.rollVel += (Math.random() > 0.5 ? 1 : -1) * 2.2;
@@ -396,6 +397,7 @@ export class KarachiTruckCombatPhysics {
     this.flyingCans.push({
       body,
       lid,
+      ownerId: st.id,
       vel,
       angVel: new THREE.Vector3((Math.random() - 0.5) * 10, (Math.random() - 0.5) * 6, (Math.random() - 0.5) * 10),
       lidDetached: false,
@@ -454,7 +456,7 @@ export class KarachiTruckCombatPhysics {
             pud.position.set(c.body.position.x, gY + 0.045, c.body.position.z);
             pud.rotation.y = Math.random() * Math.PI * 2;
             this.scene.add(pud);
-            this.puddles.push({ mesh: pud, pos: pud.position.clone(), radius: 1.35, life: 14.0 });
+            this.puddles.push({ mesh: pud, pos: pud.position.clone(), ownerId: c.ownerId || null, age: 0, radius: 1.35, life: 14.0 });
           }
         }
       }
@@ -486,6 +488,7 @@ export class KarachiTruckCombatPhysics {
 
     // 2. Update milk puddles
     for (let i = this.puddles.length - 1; i >= 0; i--) {
+      this.puddles[i].age = (this.puddles[i].age || 0) + dt;
       this.puddles[i].life -= dt;
       if (this.puddles[i].life <= 0) {
         this.scene.remove(this.puddles[i].mesh);
