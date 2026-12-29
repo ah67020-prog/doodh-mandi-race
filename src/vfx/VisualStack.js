@@ -6,8 +6,27 @@ import { TruckLights } from './TruckLights.js';
 export { TIME_PRESETS };
 
 export const GRAPHICS_PRESETS = {
+  ULTRA_LOW: {
+    label: 'Lowest (Mobile)',
+    pixelRatio: 0.85,
+    shadowSize: 512,
+    layers: {
+      surfaceDetail: true,
+      tireRutNormals: false,
+      wetPuddles: false,
+      chassisPhysics: true,
+      ambientOcclusion: true,
+      goldenShadows: false,
+      planarWater: false,
+      goldenGlow: false,
+      dustParticles: true,
+      volumetricHeadlights: false,
+      karachiDetails: true,
+      postProcessing: false,
+    },
+  },
   LOW: {
-    label: 'Low (Mobile)',
+    label: 'Low',
     pixelRatio: 1.0,
     shadowSize: 1024,
     layers: {
@@ -381,8 +400,9 @@ export class VisualStack {
     // Layer 5: Contact AO shadows
     for (const s of this.contactShadows) s.visible = L.ambientOcclusion;
 
-    // Layer 6: Soft golden-hour directional shadows
+    // Layer 6: Soft golden-hour directional shadows (disable shadowMap entirely on Lowest/Low mobile to save VRAM!)
     this.engine.sunLight.castShadow = L.goldenShadows;
+    this.engine.renderer.shadowMap.enabled = L.goldenShadows;
 
     // Layer 7: Planar water mirror reflection on flooded Malir Canal
     this.planarWater.setEnabled(L.planarWater);

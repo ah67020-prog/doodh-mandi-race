@@ -27,8 +27,8 @@ export class TrackBuilder {
 
     this.roadHalfWidth = 7.4; // Wide enough for 2-3 Mazdas racing + Karachi traffic
     this.shoulderWidth = 4.2;
-    this.terrainHalfWidth = 115;
-    this.samples = 680;
+    this.terrainHalfWidth = this.engine.isMobile ? 85 : 115;
+    this.samples = this.engine.isMobile ? 340 : 680;
     this.potholes = [];
     this.waterMeshes = [];
     this.zoneMaterials = {};
@@ -130,23 +130,25 @@ export class TrackBuilder {
   buildRoadAndTerrain() {
     // Combine 1024x1024 FBM+Worley Albedo + 1024x1024 Dual-Rut Normal Maps + Physically Calibrated 1024x1024 Roughness Maps!
     // roughness = 1.0 so the roughnessMap encodes exact physical values (0.92-0.98 matte dust, 0.55-0.65 tire paths, 0.06-0.12 glossy puddles)
+    const isMob = Boolean(this.engine.isMobile);
     const makeZoneMat = (prefix, procKind, repX, repY, tint, metal = 0.02) => {
-      const procAlbedo = createKarachiNoiseTexture(procKind, this.engine.renderer);
+      const procAlbedo = createKarachiNoiseTexture(procKind, this.engine.renderer, isMob);
       procAlbedo.repeat.set(repX, repY);
-      const procNormal = createKarachiNormalMap(procKind, this.engine.renderer);
-      procNormal.repeat.set(1, repY);
-      const procRough = createKarachiRoughnessMap(procKind, this.engine.renderer);
-      procRough.repeat.set(1, repY);
+      // On mobile, skip allocating 1024x1024 normalMap/roughnessMap/aoMap (~45 MB VRAM saved!)
+      const procNormal = isMob ? null : createKarachiNormalMap(procKind, this.engine.renderer);
+      if (procNormal) procNormal.repeat.set(1, repY);
+      const procRough = isMob ? null : createKarachiRoughnessMap(procKind, this.engine.renderer);
+      if (procRough) procRough.repeat.set(1, repY);
       const mat = new THREE.MeshStandardMaterial({
         color: tint,
         map: procAlbedo,
         normalMap: procNormal,
         normalScale: new THREE.Vector2(1.1, 1.1),
         roughnessMap: procRough,
-        aoMap: this.engine.loadTexture(`/assets/textures/${prefix}_ao.jpg`, repX, repY, false),
-        roughness: 1.0,
+        aoMap: isMob ? null : this.engine.loadTexture(`/assets/textures/${prefix}_ao.jpg`, repX, repY, false),
+        roughness: isMob ? (procKind === 'canal' ? 0.52 : procKind === 'asphalt' ? 0.72 : 0.94) : 1.0,
         metalness: metal,
-        envMapIntensity: procKind === 'dirt' ? 0.30 : 1.15,
+        envMapIntensity: procKind === 'dirt' ? 0.30 : (isMob ? 0.75 : 1.15),
       });
       enhanceRoadMaterial(mat, procKind);
       this.zoneMaterials[prefix] = mat;
@@ -416,11 +418,12 @@ export class TrackBuilder {
     geo.setIndex(indices);
     geo.computeVertexNormals();
 
-    const terrainAlbedo = createKarachiNoiseTexture('dirt', this.engine.renderer);
+    const isMob = Boolean(this.engine.isMobile);
+    const terrainAlbedo = createKarachiNoiseTexture('dirt', this.engine.renderer, isMob);
     const terrainMat = new THREE.MeshStandardMaterial({
       color: 0xffffff,
       map: terrainAlbedo,
-      normalMap: this.engine.loadTexture('/assets/textures/dirt_normal.jpg', 1, 1, false),
+      normalMap: isMob ? null : this.engine.loadTexture('/assets/textures/dirt_normal.jpg', 1, 1, false),
       normalScale: new THREE.Vector2(0.75, 0.75),
       roughness: 0.96, // Completely chalky matte dry Karachi soil, zero plastic glare
       metalness: 0.0,
@@ -429,12 +432,12 @@ export class TrackBuilder {
     enhanceTerrainMaterial(terrainMat);
 
     const terrain = new THREE.Mesh(geo, terrainMat);
-    terrain.receiveShadow = true;
+    terrain.receiveShadow = !isMob;
     this.group.add(terrain);
 
     // Continuous vast Karachi desert floor (4,800m x 4,800m) beneath the spline skirt so the
     // 3D Map Explorer NEVER cuts off into a blank tan void at any altitude or zoom level!
-    const desertTex = createKarachiNoiseTexture('dirt', this.engine.renderer);
+    const desertTex = createKarachiNoiseTexture('dirt', this.engine.renderer, true);
     desertTex.repeat.set(95, 95);
     const desertPlaneGeo = new THREE.PlaneGeometry(4800, 4800);
     desertPlaneGeo.rotateX(-Math.PI / 2);
@@ -447,7 +450,7 @@ export class TrackBuilder {
     });
     const desertFloor = new THREE.Mesh(desertPlaneGeo, desertPlaneMat);
     desertFloor.position.set(0, -1.55, -1310);
-    desertFloor.receiveShadow = true;
+    desertFloor.receiveShadow = !isMob;
     this.group.add(desertFloor);
   }
 

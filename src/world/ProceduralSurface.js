@@ -73,11 +73,10 @@ function tileWorley(u, v, cells, seed) {
  * Generates a high-resolution 1024x1024 seamless Karachi zone detail CanvasTexture
  * using multi-octave FBM + Worley cellular noise (pebbles, silt cracks, asphalt aggregate).
  */
-export function createKarachiNoiseTexture(zoneKind, renderer) {
-  // Compute at 512x512 and upscale cleanly with fine high-frequency grain to 1024x1024
-  // so page startup stays instantaneous while delivering crisp 1024x1024 detail!
-  const size = 1024;
-  const grid = 256;
+export function createKarachiNoiseTexture(zoneKind, renderer, lowRes = false) {
+  // On mobile (lowRes=true), synthesize crisp 256x256 textures (16x less GPU VRAM & instant startup!)
+  const size = lowRes ? 256 : 1024;
+  const grid = lowRes ? 128 : 256;
   const canvas = document.createElement('canvas');
   canvas.width = size;
   canvas.height = size;
@@ -138,7 +137,7 @@ export function createKarachiNoiseTexture(zoneKind, renderer) {
   ctx.imageSmoothingEnabled = true;
   ctx.drawImage(low, 0, 0, size, size);
 
-  const speckleCount = zoneKind === 'asphalt' ? 14000 : 10000;
+  const speckleCount = lowRes ? 1200 : (zoneKind === 'asphalt' ? 14000 : 10000);
   for (let i = 0; i < speckleCount; i++) {
     const sx = (hash2(i, 3, 91) * size) | 0;
     const sy = (hash2(i, 7, 137) * size) | 0;

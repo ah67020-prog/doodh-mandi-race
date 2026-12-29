@@ -215,33 +215,48 @@ export class EnvironmentProps {
   }
 
   async populate(sketchfab = null) {
-    const [
-      barraGltf,
-      buffGltf,
-      cowGltf,
-      farmerGltf,
-      mudHouseGltf,
-      bazaar1Gltf,
-      bazaar2Gltf,
-      bazaar3Gltf,
-      oldTreeGltf,
-      skylineGltf,
-    ] = await Promise.all([
-      this.engine.loadGLB('/assets/models/props/barra_farm.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/environment/buffalo_standing.glb').catch(() =>
-        this.engine.loadGLB('/assets/models/props/real_buffalo.glb').catch(() => null)
-      ),
-      this.engine.loadGLB('/assets/models/environment/cow_standing.glb').catch(() =>
-        this.engine.loadGLB('/assets/models/props/real_cow.glb').catch(() => null)
-      ),
-      this.engine.loadGLB('/assets/models/environment/farmer_standing.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/sketchfab/karachi_mud_house.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_1.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_2.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_3.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/sketchfab/karachi_old_tree.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/environment/karachi_skyline_horizon.glb').catch(() => null),
-    ]);
+    const isMob = Boolean(this.engine.isMobile);
+    let barraGltf = null, buffGltf = null, cowGltf = null, farmerGltf = null;
+    let mudHouseGltf = null, bazaar1Gltf = null, bazaar2Gltf = null, bazaar3Gltf = null;
+    let oldTreeGltf = null, skylineGltf = null;
+
+    if (isMob) {
+      // Mobile Low-VRAM Sequential Load (~1.4 MB total vs 7.5+ MB desktop!) -> zero OOM crashes on budget phones!
+      buffGltf = await this.engine.loadGLB('/assets/models/environment/buffalo_standing.glb').catch(() => null);
+      cowGltf = await this.engine.loadGLB('/assets/models/environment/cow_standing.glb').catch(() => null);
+      farmerGltf = await this.engine.loadGLB('/assets/models/environment/farmer_standing.glb').catch(() => null);
+      mudHouseGltf = await this.engine.loadGLB('/assets/models/sketchfab/karachi_mud_house.glb').catch(() => null);
+      bazaar1Gltf = await this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_1.glb').catch(() => null);
+      skylineGltf = await this.engine.loadGLB('/assets/models/environment/karachi_skyline_horizon.glb').catch(() => null);
+    } else {
+      [
+        barraGltf,
+        buffGltf,
+        cowGltf,
+        farmerGltf,
+        mudHouseGltf,
+        bazaar1Gltf,
+        bazaar2Gltf,
+        bazaar3Gltf,
+        oldTreeGltf,
+        skylineGltf,
+      ] = await Promise.all([
+        this.engine.loadGLB('/assets/models/props/barra_farm.glb').catch(() => null),
+        this.engine.loadGLB('/assets/models/environment/buffalo_standing.glb').catch(() =>
+          this.engine.loadGLB('/assets/models/props/real_buffalo.glb').catch(() => null)
+        ),
+        this.engine.loadGLB('/assets/models/environment/cow_standing.glb').catch(() =>
+          this.engine.loadGLB('/assets/models/props/real_cow.glb').catch(() => null)
+        ),
+        this.engine.loadGLB('/assets/models/environment/farmer_standing.glb').catch(() => null),
+        this.engine.loadGLB('/assets/models/sketchfab/karachi_mud_house.glb').catch(() => null),
+        this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_1.glb').catch(() => null),
+        this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_2.glb').catch(() => null),
+        this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_3.glb').catch(() => null),
+        this.engine.loadGLB('/assets/models/sketchfab/karachi_old_tree.glb').catch(() => null),
+        this.engine.loadGLB('/assets/models/environment/karachi_skyline_horizon.glb').catch(() => null),
+      ]);
+    }
 
     // Mount 360° Karachi Skyline Horizon Ring around the entire 2.6 km track for immersive 3D Map Explorer & driving views!
     if (skylineGltf?.scene) {
@@ -261,13 +276,13 @@ export class EnvironmentProps {
     this._canopyAoSpots = [];
     this._rectAoSpots = [];
 
-    // Shared weathered textures
+    // Shared weathered textures (skip extra normal/rough/ao brick JPGs on mobile to save GPU RAM!)
     this._tinTex = createCorrugatedTinTexture();
     this._awningTex = createAwningTexture();
     this._brickAlbedo = this.engine.loadTexture('/assets/textures/brick_albedo.jpg', 2, 2, true);
-    this._brickNormal = this.engine.loadTexture('/assets/textures/brick_normal.jpg', 2, 2, false);
-    this._brickRough = this.engine.loadTexture('/assets/textures/brick_roughness.jpg', 2, 2, false);
-    this._brickAo = this.engine.loadTexture('/assets/textures/brick_ao.jpg', 2, 2, false);
+    this._brickNormal = isMob ? null : this.engine.loadTexture('/assets/textures/brick_normal.jpg', 2, 2, false);
+    this._brickRough = isMob ? null : this.engine.loadTexture('/assets/textures/brick_roughness.jpg', 2, 2, false);
+    this._brickAo = isMob ? null : this.engine.loadTexture('/assets/textures/brick_ao.jpg', 2, 2, false);
 
     // 1. Zone 1: Cattle Colony Dairy Farms (Hero Barra Farm + Instanced Tabela Walls, Sheds, Boris, Troughs, Herds & Farmers)
     this.buildZone1DairyFarms(barraGltf?.scene || null);

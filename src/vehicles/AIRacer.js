@@ -63,6 +63,10 @@ export class AIRacer {
     this.attackCooldown = 3.0 + Math.random() * 3.5;
     this.finished = false;
     this.finishTime = 0;
+    if (this.truck?.bodyPivot) {
+      this.truck.bodyPivot.rotation.set(0, 0, 0);
+      this.truck.bodyPivot.position.set(0, 0, 0);
+    }
     this.updateNameplate();
     this.syncVisuals(0);
   }
@@ -287,9 +291,11 @@ export class AIRacer {
     this.truck.root.rotateY(-steerCmd * 0.11 + this.rolloverYaw + spinYaw);
 
     const roughness = f.zone.id === 'FARMS_DIRT' ? 0.8 : f.inWater ? 0.55 : 0.25;
-    const totalRoll = this.bodyRoll + this.rolloverAngle;
+    const totalRoll = THREE.MathUtils.clamp(this.bodyRoll + this.rolloverAngle, -1.25, 1.25);
     // Exact geometric ground-clearance lift so tilting/rolling NEVER pushes wheels or side panels into the road!
     const rollLift = Math.abs(Math.sin(totalRoll)) * 1.18 + (1 - Math.cos(totalRoll)) * 0.28;
+    // CRITICAL: Reset rotation.x to 0 every frame so combat pitch NEVER accumulates into a forward somersault!
+    this.truck.bodyPivot.rotation.x = 0;
     this.truck.bodyPivot.rotation.z = totalRoll;
     this.truck.bodyPivot.position.y = Math.max(0, Math.sin(this.rattlePhase * 1.6) * 0.015 * roughness + this.rolloverHop + rollLift);
 

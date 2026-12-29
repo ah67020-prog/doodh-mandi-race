@@ -71,6 +71,15 @@ const CORE_TRAFFIC_ASSETS = [
   },
 ];
 
+const MOBILE_LITE_TRAFFIC_ASSETS = [
+  { key: 'w11_bus',       type: 'w11',      url: '/assets/models/traffic/bus_w11.glb',          scale: [1.0, 1.0, 1.0],   rotY: 0, minSpd: 10, maxSpd: 15, weight: 16, label: 'Karachi W-11 Bus' },
+  { key: 'cng_rickshaw',  type: 'rickshaw', url: '/assets/models/traffic/rickshaw_karachi.glb', scale: [1.0, 1.0, 1.0],   rotY: 0, minSpd: 11, maxSpd: 16, weight: 28, label: 'CNG Auto-Rickshaw' },
+  { key: 'car_mehran',    type: 'mehran',   url: '/assets/models/traffic/car_mehran.glb',       scale: [1.0, 1.0, 1.0],   rotY: 0, minSpd: 15, maxSpd: 22, weight: 26, label: 'Karachi Hatchback' },
+  { key: 'bedford_truck', type: 'bedford',  url: '/assets/models/traffic/truck_bedford.glb',    scale: [1.0, 1.0, 1.0],   rotY: 0, minSpd: 9,  maxSpd: 14, weight: 16, label: 'Pakistani Jingle Truck' },
+  { key: 'ravi_milk',     type: 'ravi',     url: '/assets/models/traffic/suzuki_ravi_milk.glb', scale: [1.0, 1.0, 1.0],   rotY: 0, minSpd: 12, maxSpd: 18, weight: 22, label: 'Suzuki Ravi Milk' },
+  { key: 'bike_70cc',     type: 'bike',     url: '/assets/models/traffic/bike_70cc.glb',        scale: [1.35, 1.35, 1.35], rotY: 0, minSpd: 14, maxSpd: 20, weight: 24, label: '70cc Bike' },
+];
+
 /**
  * Extracts individual civilian vehicles (sedans, vans, service pickups) from `karachi_traffic_pack.glb`
  * by spatial clustering, centering each extracted car cleanly at (0, 0, 0) with tires flush on Y = 0
@@ -200,14 +209,26 @@ export class TrafficManager {
   }
 
   async init(sketchfab = null) {
-    const [coreLoaded, packGltf] = await Promise.all([
-      Promise.all(CORE_TRAFFIC_ASSETS.map((a) => this.engine.loadGLB(a.url).catch(() => null))),
-      this.engine.loadGLB('/assets/models/sketchfab/karachi_traffic_pack.glb').catch(() => null),
-    ]);
+    const isMob = Boolean(this.engine.isMobile);
+    const assetList = isMob ? MOBILE_LITE_TRAFFIC_ASSETS : CORE_TRAFFIC_ASSETS;
+
+    let coreLoaded = [];
+    let packGltf = null;
+    if (isMob) {
+      // Load ultra-light 25KB Pakistani traffic GLBs sequentially (174 KB total vs 7.8 MB -> zero mobile OOM!)
+      for (const a of assetList) {
+        coreLoaded.push(await this.engine.loadGLB(a.url).catch(() => null));
+      }
+    } else {
+      [coreLoaded, packGltf] = await Promise.all([
+        Promise.all(assetList.map((a) => this.engine.loadGLB(a.url).catch(() => null))),
+        this.engine.loadGLB('/assets/models/sketchfab/karachi_traffic_pack.glb').catch(() => null),
+      ]);
+    }
 
     this.activeSpecs = [];
 
-    CORE_TRAFFIC_ASSETS.forEach((cfg, idx) => {
+    assetList.forEach((cfg, idx) => {
       const gltf = coreLoaded[idx];
       if (!gltf) return;
 
@@ -574,7 +595,8 @@ export class TrafficManager {
       }
 
       const aheadSignedM = (v.u - player.u) * totalL;
-      v.mesh.visible = aheadSignedM > -14 && aheadSignedM < 96;
+      const maxVis = this.engine.isMobile ? 76 : 96;
+      v.mesh.visible = aheadSignedM > -12 && aheadSignedM < maxVis;
       if (v.mesh.visible) this.syncMesh(v);
 
       const pLongDist = Math.abs(player.u - v.u) * totalL;

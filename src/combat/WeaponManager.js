@@ -31,11 +31,14 @@ export class WeaponManager {
   }
 
   async init() {
-    const [canGltf, buffGltf, cowGltf] = await Promise.all([
-      this.engine.loadGLB('/assets/models/milk_can_projectile.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/environment/buffalo_standing.glb').catch(() => null),
-      this.engine.loadGLB('/assets/models/environment/cow_standing.glb').catch(() => null),
-    ]);
+    const canGltf = await this.engine.loadGLB('/assets/models/milk_can_projectile.glb').catch(() => null);
+    let buffGltf = null, cowGltf = null;
+    if (!this.engine.isMobile) {
+      [buffGltf, cowGltf] = await Promise.all([
+        this.engine.loadGLB('/assets/models/environment/buffalo_standing.glb').catch(() => null),
+        this.engine.loadGLB('/assets/models/environment/cow_standing.glb').catch(() => null),
+      ]);
+    }
     if (canGltf) {
       this.canTemplate = canGltf.scene;
     } else {
@@ -44,19 +47,16 @@ export class WeaponManager {
         new THREE.MeshStandardMaterial({ color: 0xd4d4d8, metalness: 0.85, roughness: 0.22 })
       );
     }
-    if (buffGltf) {
-      this.buffaloTemplate = buffGltf.scene;
-    }
-    if (cowGltf) {
-      this.cowTemplate = cowGltf.scene;
-    }
+    if (buffGltf) this.buffaloTemplate = buffGltf.scene;
+    if (cowGltf) this.cowTemplate = cowGltf.scene;
 
-    // Pre-allocate 38 real GLB milk cans for spills, throws, and Can Avalanches!
-    for (let i = 0; i < 38; i++) {
+    // Pre-allocate real GLB milk cans (16 on mobile, 38 on desktop) for zero per-frame allocations!
+    const poolCount = this.engine.isMobile ? 16 : 38;
+    for (let i = 0; i < poolCount; i++) {
       const mesh = this.canTemplate.clone(true);
       mesh.traverse((o) => {
         if (o.isMesh) {
-          o.castShadow = true;
+          o.castShadow = !this.engine.isMobile;
           o.receiveShadow = true;
         }
       });

@@ -130,6 +130,10 @@ export class PlayerController {
     this.prevSpeed = 0;
     this.brakeIntensity = 0;
     this.steerSmooth = 0;
+    if (this.truck?.bodyPivot) {
+      this.truck.bodyPivot.rotation.set(0, 0, 0);
+      this.truck.bodyPivot.position.set(0, 0, 0);
+    }
     if (this.truck.weatherUniforms) {
       this.truck.weatherUniforms.uDustLevel.value = 0.24;
       this.truck.weatherUniforms.uMudLevel.value = 0.0;
@@ -506,12 +510,20 @@ export class PlayerController {
       0.10
     );
 
-    // Anti-roll bar stiffness (64) + heavy commercial damping (9.2)
-    this.rollVel += ((targetRoll - this.bodyRoll) * 64.0 - this.rollVel * 9.2) * dt;
-    this.bodyRoll += this.rollVel * dt;
+    // Anti-roll bar stiffness (64) + heavy commercial damping (9.2) — strictly clamped so truck NEVER flips at CHALO!
+    this.rollVel = THREE.MathUtils.clamp(
+      this.rollVel + ((targetRoll - this.bodyRoll) * 64.0 - this.rollVel * 9.2) * dt,
+      -4.2,
+      4.2
+    );
+    this.bodyRoll = THREE.MathUtils.clamp(this.bodyRoll + this.rollVel * dt, -0.24, 0.24);
 
-    this.pitchVel += ((targetPitch - this.bodyPitch) * 58.0 - this.pitchVel * 8.6) * dt;
-    this.bodyPitch += this.pitchVel * dt;
+    this.pitchVel = THREE.MathUtils.clamp(
+      this.pitchVel + ((targetPitch - this.bodyPitch) * 58.0 - this.pitchVel * 8.6) * dt,
+      -3.0,
+      3.0
+    );
+    this.bodyPitch = THREE.MathUtils.clamp(this.bodyPitch + this.pitchVel * dt, -0.14, 0.12);
 
     // Reverse heading offset honors dirSign so the rear swings into the turn naturally when backing up!
     this.headingOffset = THREE.MathUtils.lerp(

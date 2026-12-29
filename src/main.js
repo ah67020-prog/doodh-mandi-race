@@ -33,7 +33,7 @@ engine.scene.add(track.group);
 const envProps = new EnvironmentProps(engine, track);
 engine.scene.add(envProps.group);
 
-const traffic = new TrafficManager(engine, track, 24);
+const traffic = new TrafficManager(engine, track, engine.isMobile ? 14 : 24);
 engine.scene.add(traffic.group);
 
 const sketchfab = new SketchfabLoader(engine);
@@ -86,13 +86,13 @@ const combatPhysics = new KarachiTruckCombatPhysics(engine.scene, {
   },
 });
 
-const dustParticles = new DustParticles(520, 160);
+const dustParticles = new DustParticles(engine.isMobile ? 140 : 520, engine.isMobile ? 48 : 160);
 engine.scene.add(dustParticles.mesh);
 
 const planarWater = new PlanarWater(track);
 engine.scene.add(planarWater.group);
 
-const tireTracks = new TireTracks(track, 420);
+const tireTracks = new TireTracks(track, engine.isMobile ? 110 : 420);
 engine.scene.add(tireTracks.mesh);
 
 const visualStack = new VisualStack(engine, track, dustParticles, planarWater, tireTracks, traffic, envProps);
@@ -106,7 +106,7 @@ const CAMERA_MODES = [
   { id: 'ORBIT', label: '360°' },
 ];
 
-const isMobileViewport = window.matchMedia('(pointer: coarse), (max-width: 860px)').matches;
+const isMobileViewport = engine.isMobile;
 
 // Game, Home, Garage, 360° Inspector & 3D Map State
 const state = {
@@ -117,7 +117,7 @@ const state = {
   mode: 'DESI_CHAOS',
   primaryWeapon: 'MILK_CAN_TOSS',
   timeOfDay: 'GOLDEN_HOUR',
-  preset: isMobileViewport ? 'MEDIUM' : 'HIGH',
+  preset: isMobileViewport ? 'ULTRA_LOW' : 'HIGH',
   layers: visualStack.layers,
   cameraModeIdx: 0,
   autoGas: false, // Manual GAS pedal by default so GAS / BRAKE / TURBO feel real (1-tap Auto-Gas toggle in HUD!)
@@ -195,12 +195,17 @@ const hud = new HUD({
     state.playerDairyId = id;
     const cfg = COMPETITORS.find((c) => c.id === id) || COMPETITORS[0];
     state.frontMod = cfg.frontMod;
-    if (cfg.customGlb) await factory.ensureLoaded(cfg.customGlb);
+    const targetUrl = isMobileViewport && cfg.lodGlb ? cfg.lodGlb : cfg.customGlb;
+    if (targetUrl) await factory.ensureLoaded(targetUrl);
     spawnGrid();
     hud.renderGarageOptions(state);
   },
-  onSelectFrontMod: (modFile) => {
+  onSelectFrontMod: async (modFile) => {
     state.frontMod = modFile;
+    if (modFile && !factory.modTemplates.has(modFile)) {
+      const gltf = await engine.loadGLB(`/assets/models/mods/${modFile}`).catch(() => null);
+      if (gltf) factory.modTemplates.set(modFile, gltf.scene);
+    }
     if (player) player.truck.setFrontMod(modFile);
     hud.renderGarageOptions(state);
   },
@@ -501,7 +506,7 @@ function spawnGrid() {
   const playerTruck = factory.createTruck(playerCfg, {
     showNameplate: false,
     frontModOverride: state.frontMod,
-    useLod: false, // Player always gets full AAA Hero GLB!
+    useLod: isMobileViewport, // Mobile uses fast 55k-tri LOD instead of 431k-tri Hero to prevent mobile OOM crashes!
   });
   engine.scene.add(playerTruck.root);
   player = new PlayerController(playerTruck, track, input);
@@ -524,7 +529,11 @@ function spawnGrid() {
     { u: 0.040, lane: -3.6 },
   ];
 
-  const rivals = COMPETITORS.filter((c) => c.id !== playerCfg.id);
+  // On mobile, race 3 lightweight LOD rivals (4 trucks total) to keep VRAM < 60MB & draw calls low!
+  const rivalsAll = COMPETITORS.filter((c) => c.id !== playerCfg.id);
+  const rivals = isMobileViewport
+    ? rivalsAll.filter((c) => c.lodGlb && factory.customTemplates.has(c.lodGlb)).slice(0, 3)
+    : rivalsAll;
   rivals.forEach((cfg, idx) => {
     const slot = gridSlots[idx % gridSlots.length];
     const aiTruck = factory.createTruck(cfg, { showNameplate: true, useLod: true }); // Rivals use fast AAA LOD!
@@ -1024,23 +1033,55 @@ function updateAICombat() {
 }
 
 async function init() {
-  const [, , , canGltf, weaponsGltf] = await Promise.all([
-    sketchfab.loadAll(),
-    factory.preload(COMPETITORS),
-    weapons.init(),
-    engine.loadGLB('/assets/models/combat/milk_can_dynamic.glb').catch(() => null),
-    engine.loadGLB('/assets/models/combat/truck_combat_weapons.glb').catch(() => null),
-  ]);
-  combatPhysics.registerCombatAssets(canGltf, weaponsGltf);
-  await Promise.all([envProps.populate(sketchfab), traffic.init(sketchfab)]);
-  console.info(
-    `[SKETCHFAB_LOADED] count=${sketchfab.loadedFiles.length} failed=${sketchfab.failedFiles.length}`
-  );
+  const splashEl = document.getElementById('boot-splash');
+  const splashFill = document.getElementById('boot-bar-fill');
+  const splashMsg = document.getElementById('boot-msg');
+  const setBoot = (pct, msg) => {
+    if (splashFill) splashFill.style.width = `${Math.round(pct)}%`;
+    if (splashMsg) splashMsg.textContent = msg;
+  };
+
+  if (isMobileViewport) {
+    // MOBILE CRASH-PROOF SEQUENTIAL BOOT: loads 1 asset at a time with 1 Draco worker -> zero OOM crashes!
+    setBoot(12, 'Loading Karachi Mazda Trucks (Mobile Lite)...');
+    await factory.preload(COMPETITORS, (frac) => setBoot(12 + frac * 34, `Loading Trucks (${Math.round(frac * 100)}%)...`));
+
+    setBoot(48, 'Loading Combat & Milk Cans...');
+    await weapons.init();
+    const canGltf = await engine.loadGLB('/assets/models/combat/milk_can_dynamic.glb').catch(() => null);
+    const weaponsGltf = await engine.loadGLB('/assets/models/combat/truck_combat_weapons.glb').catch(() => null);
+    combatPhysics.registerCombatAssets(canGltf, weaponsGltf);
+
+    setBoot(66, 'Building Karachi Farms, Canal & Bazaar...');
+    await envProps.populate(null);
+
+    setBoot(86, 'Spawning Karachi Road Traffic...');
+    await traffic.init(null);
+  } else {
+    setBoot(20, 'Loading Karachi 3D Assets...');
+    const [, , , canGltf, weaponsGltf] = await Promise.all([
+      sketchfab.loadAll(),
+      factory.preload(COMPETITORS),
+      weapons.init(),
+      engine.loadGLB('/assets/models/combat/milk_can_dynamic.glb').catch(() => null),
+      engine.loadGLB('/assets/models/combat/truck_combat_weapons.glb').catch(() => null),
+    ]);
+    combatPhysics.registerCombatAssets(canGltf, weaponsGltf);
+    setBoot(72, 'Populating Karachi World & Traffic...');
+    await Promise.all([envProps.populate(sketchfab), traffic.init(sketchfab)]);
+  }
+
+  setBoot(96, 'Starting Engines...');
   visualStack.applyPreset(state.preset);
   state.layers = visualStack.layers;
   spawnGrid();
   hud.renderGarageOptions(state);
   hud.setScreen('HOME');
+  setBoot(100, 'Ready!');
+  if (splashEl) {
+    splashEl.style.opacity = '0';
+    setTimeout(() => { splashEl.style.display = 'none'; }, 280);
+  }
 }
 
 let lastMs = performance.now();
@@ -1342,10 +1383,14 @@ function animate() {
             hud.showToast('🥛 SLIPPED ON SPILLED MILK PUDDLE!', 'hit');
           }
           if (player.truck.bodyPivot && player.rolloverTimer <= 0) {
-            const extraRoll = THREE.MathUtils.clamp(player.combatState.rollAngle * 0.32, -0.12, 0.12);
-            player.truck.bodyPivot.rotation.z += extraRoll;
+            const extraRoll = THREE.MathUtils.clamp(player.combatState.rollAngle * 0.28, -0.10, 0.10);
+            player.truck.bodyPivot.rotation.z = THREE.MathUtils.clamp(player.truck.bodyPivot.rotation.z + extraRoll, -0.32, 0.32);
             player.truck.bodyPivot.position.y += Math.abs(Math.sin(extraRoll)) * 1.04;
-            player.truck.bodyPivot.rotation.x += THREE.MathUtils.clamp(player.combatState.pitchAngle * 0.35, -0.06, 0.06);
+            player.truck.bodyPivot.rotation.x = THREE.MathUtils.clamp(
+              player.bodyPitch + player.combatState.pitchAngle * 0.30,
+              -0.14,
+              0.12
+            );
           }
           allCombatStates.push(player.combatState);
         }
@@ -1364,10 +1409,11 @@ function animate() {
             ai.spinoutTimer = Math.max(ai.spinoutTimer, ai.combatState.slipTimer * 0.8);
           }
           if (ai.truck.bodyPivot && ai.rolloverTimer <= 0) {
-            const extraRoll = THREE.MathUtils.clamp(ai.combatState.rollAngle * 0.32, -0.12, 0.12);
-            ai.truck.bodyPivot.rotation.z += extraRoll;
+            const extraRoll = THREE.MathUtils.clamp(ai.combatState.rollAngle * 0.28, -0.10, 0.10);
+            ai.truck.bodyPivot.rotation.z = THREE.MathUtils.clamp(ai.bodyRoll + extraRoll, -0.28, 0.28);
             ai.truck.bodyPivot.position.y += Math.abs(Math.sin(extraRoll)) * 1.04;
-            ai.truck.bodyPivot.rotation.x += THREE.MathUtils.clamp(ai.combatState.pitchAngle * 0.3, -0.05, 0.05);
+            // NEVER use += on rotation.x! Assign directly so AI trucks NEVER somersault upside-down!
+            ai.truck.bodyPivot.rotation.x = THREE.MathUtils.clamp(ai.combatState.pitchAngle * 0.28, -0.06, 0.06);
           }
           allCombatStates.push(ai.combatState);
         }
@@ -1479,13 +1525,13 @@ function animate() {
         const shakeY = Math.cos(now * 0.057) * shakeMag * 0.78;
 
         const backDist =
-          (isLow ? (isPortrait ? 9.2 : 8.0) : (isPortrait ? 11.4 : 9.8)) +
-          (player.isBoosting ? 0.6 : 0);
+          (isLow ? (isPortrait ? 9.0 : 7.8) : (isPortrait ? 10.6 : 9.4)) +
+          (player.isBoosting ? 0.45 : 0);
         const camH = isLow
-          ? (isPortrait ? 3.75 : 3.35)
-          : (isPortrait ? 5.65 : 4.75);
-        const lookAhead = isLow ? 16.0 : 30.0;
-        const targetY = isLow ? 1.95 : 2.10;
+          ? (isPortrait ? 3.65 : 3.30)
+          : (isPortrait ? 5.35 : 4.55);
+        const lookAhead = isLow ? 16.0 : 22.0;
+        const targetY = isLow ? 1.75 : 1.70;
 
         camDesired
           .copy(player.worldPos)
@@ -1493,7 +1539,8 @@ function animate() {
           .addScaledVector(frameNow.right, -camYawLag)
           .add(new THREE.Vector3(shakeX, camH + shakeY, 0));
 
-        engine.camera.position.lerp(camDesired, Math.min(1, dt * 8.5));
+        // Responsive chase tracking so player truck NEVER drifts out of frame at 140 km/h!
+        engine.camera.position.lerp(camDesired, Math.min(1, dt * 11.5));
         camTarget
           .copy(player.worldPos)
           .addScaledVector(player.tangent, lookAhead)

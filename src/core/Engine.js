@@ -115,51 +115,76 @@ const KARACHI_FILMIC_GRADE_SHADER = {
 export class Engine {
   constructor(canvas) {
     this.canvas = canvas;
-    this.isMobile = window.innerWidth < 800 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    this.isMobile =
+      window.innerWidth < 860 ||
+      window.matchMedia?.('(pointer: coarse)')?.matches ||
+      /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
-      antialias: true,
-      powerPreference: 'high-performance',
+      antialias: !this.isMobile,
+      powerPreference: this.isMobile ? 'default' : 'high-performance',
+      stencil: false,
     });
-    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+    this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, this.isMobile ? 0.85 : 2));
     this.renderer.setSize(window.innerWidth, window.innerHeight);
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
     this.renderer.toneMappingExposure = 0.96;
-    this.renderer.shadowMap.enabled = true;
+    this.renderer.shadowMap.enabled = !this.isMobile;
     this.renderer.shadowMap.type = THREE.PCFShadowMap;
     this.renderer.info.autoReset = false;
+
+    // Graceful WebGL context-loss recovery so low-RAM mobile browsers never stay frozen black!
+    this.contextLost = false;
+    canvas.addEventListener('webglcontextlost', (e) => {
+      e.preventDefault();
+      this.contextLost = true;
+      console.warn('[WebGL] Context lost — pausing render loop until restored');
+    }, false);
+    canvas.addEventListener('webglcontextrestored', () => {
+      this.contextLost = false;
+      this.buildOutdoorFallbackEnv();
+      console.info('[WebGL] Context restored cleanly');
+    }, false);
 
     this.scene = new THREE.Scene();
     this.scene.background = new THREE.Color(0xf2b97e);
     this.scene.fog = new THREE.FogExp2(0xdca46c, 0.0024);
     this.sunDir = new THREE.Vector3(0.42, 0.31, -0.85).normalize();
 
-    // Instant high-contrast outdoor sky-over-earth PMREM (dark earth floor + warm golden horizon + deep blue sky)
-    // so chrome, gold, emerald, cobalt, crimson & saffron paint pop with rich outdoor contrast immediately!
+    // Instant high-contrast outdoor sky-over-earth PMREM (zero network / HDR RAM cost on mobile!)
     this.buildOutdoorFallbackEnv();
 
     this.camera = new THREE.PerspectiveCamera(
       58,
       window.innerWidth / window.innerHeight,
       0.35,
-      650
+      this.isMobile ? 360 : 650
     );
 
-    // Shared loaders
+    // Shared loaders (limit Draco WASM workers to 1 on mobile so parallel decoding NEVER OOM-crashes phones!)
     this.dracoLoader = new DRACOLoader();
     this.dracoLoader.setDecoderPath('/draco/');
+    this.dracoLoader.setWorkerLimit(this.isMobile ? 1 : 2);
     this.gltfLoader = new GLTFLoader();
     this.gltfLoader.setDRACOLoader(this.dracoLoader);
     this.texLoader = new THREE.TextureLoader();
 
-    this.postProcessingEnabled = true;
+    this.composer = null;
+    this.renderPass = null;
+    this.bloomPass = null;
+    this.gradePass = null;
+    this.outputPass = null;
+    this.postProcessingEnabled = !this.isMobile;
     this._lastDrawCalls = 0;
 
     this.setupLighting();
-    this.setupPostProcessing();
-    this.loadGoldenHourHDRI();
+    // Lazy-build EffectComposer ONLY on desktop (or when user explicitly enables post-FX!) -> saves ~50MB VRAM on mobile!
+    if (!this.isMobile) {
+      this.setupPostProcessing();
+      this.loadGoldenHourHDRI();
+    }
 
     this._onResize = () => this.resize();
     window.addEventListener('resize', this._onResize);
@@ -245,6 +270,9 @@ export class Engine {
 
   setPostProcessing(enabled) {
     this.postProcessingEnabled = Boolean(enabled);
+    if (this.postProcessingEnabled && !this.composer) {
+      this.setupPostProcessing();
+    }
   }
 
   setSpeedBlur(amount) {
@@ -384,6 +412,7 @@ export class Engine {
   }
 
   render() {
+    if (this.contextLost) return;
     this.renderer.info.reset();
     if (this.postProcessingEnabled && this.composer) {
       this.composer.render();

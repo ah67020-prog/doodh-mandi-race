@@ -202,10 +202,15 @@ export class HUD {
       });
     });
 
+    const closeGfxDrawer = () => {
+      document.getElementById('gfx-drawer')?.classList.remove('open');
+      document.getElementById('btn-gfx-toggle')?.classList.remove('active');
+    };
     // In-Race HUD buttons
-    document.getElementById('btn-open-garage')?.addEventListener('click', () => this.cb.onOpenHome());
-    document.getElementById('btn-drawer-garage')?.addEventListener('click', () => this.cb.onOpenGarage());
-    document.getElementById('btn-restart')?.addEventListener('click', () => this.cb.onRestart());
+    document.getElementById('btn-open-garage')?.addEventListener('click', () => { closeGfxDrawer(); this.cb.onOpenHome(); });
+    document.getElementById('btn-drawer-garage')?.addEventListener('click', () => { closeGfxDrawer(); this.cb.onOpenGarage(); });
+    document.getElementById('btn-restart')?.addEventListener('click', () => { closeGfxDrawer(); this.cb.onRestart(); });
+    document.getElementById('btn-gfx-close')?.addEventListener('click', () => closeGfxDrawer());
     document.getElementById('btn-race-again')?.addEventListener('click', () => this.cb.onRestart());
     document.getElementById('btn-finish-garage')?.addEventListener('click', () => this.cb.onOpenHome());
     document.getElementById('btn-cam-cycle')?.addEventListener('click', () => this.cb.onCycleCamera?.());

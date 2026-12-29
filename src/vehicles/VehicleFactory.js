@@ -28,7 +28,8 @@ export class VehicleFactory {
     this.modTemplates = new Map();
   }
 
-  async preload(competitors = []) {
+  async preload(competitors = [], onProgress = null) {
+    const isMob = Boolean(this.engine.isMobile);
     const modFiles = [
       'front_bullbar_chrome.glb',
       'front_crown_taj.glb',
@@ -36,8 +37,26 @@ export class VehicleFactory {
       'front_heavy_chains.glb',
     ];
 
-    // Preload default player Hero GLB + lightweight LOD GLBs for rivals (or customGlb if no LOD)
-    // so initial load is super fast on mobile (~8 MB instead of 18 MB)!
+    if (isMob) {
+      // MOBILE LOW-VRAM MODE: Load ONLY 4 lightweight LOD truck GLBs (~4.5 MB total vs 18+ MB / 431k-tri Hero!)
+      // sequentially 1-by-1 so WASM Draco never spikes mobile RAM!
+      const mobileList = competitors.filter((c) => c.lodGlb).slice(0, 4);
+      let done = 0;
+      const total = mobileList.length;
+      for (const c of mobileList) {
+        const gltf = await this.engine.loadGLB(c.lodGlb);
+        this.customTemplates.set(c.lodGlb, gltf.scene);
+        if (c.isPlayerDefault) {
+          this.baseTruckTemplate = gltf.scene;
+          this.customTemplates.set('/assets/models/gujjar_mazda_opt.glb', gltf.scene);
+        }
+        done++;
+        onProgress?.(done / Math.max(1, total));
+      }
+      return;
+    }
+
+    // Desktop: Preload Hero player GLB + lightweight LOD GLBs for rivals + front mods
     const urlsToLoad = new Set();
     for (const c of competitors) {
       if (c.isPlayerDefault && c.customGlb) urlsToLoad.add(c.customGlb);
@@ -60,6 +79,7 @@ export class VehicleFactory {
     urlList.forEach((url, idx) => {
       this.customTemplates.set(url, rest[modFiles.length + idx].scene);
     });
+    onProgress?.(1);
   }
 
   /** Lazy-loads any AAA Hero GLB on demand when player switches dairy in Home/Garage! */

@@ -182,13 +182,17 @@ export class PlanarWater {
 
     this.waterY = -0.11;
     this.cullDistance = 150;
-    this.enabled = true;
+    this.enabled = false;
     this.isReflectorActive = false;
     this.reflector = null;
     this.canalBox = new THREE.Box3();
-    this.isMobile = window.innerWidth < 800 || /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
+    this.isMobile =
+      window.innerWidth < 860 ||
+      window.matchMedia?.('(pointer: coarse)')?.matches ||
+      /Mobi|Android|iPhone|iPad/i.test(navigator.userAgent);
 
-    this.buildMirror();
+    // Lazy-build Reflector GPU FBO ONLY when enabled (saves huge VRAM on low-end mobile phones!)
+    this.syncFallbackWater(true);
   }
 
   buildMirror() {
@@ -351,8 +355,11 @@ export class PlanarWater {
   }
 
   setEnabled(flag) {
-    this.enabled = flag;
-    if (!flag && this.reflector) {
+    this.enabled = Boolean(flag);
+    if (this.enabled && !this.reflector) {
+      this.buildMirror();
+    }
+    if (!this.enabled && this.reflector) {
       this.reflector.visible = false;
       this.isReflectorActive = false;
       this.syncFallbackWater(true);
