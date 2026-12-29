@@ -155,7 +155,10 @@ export class VehicleFactory {
     // Traverse loaded .glb: NEVER overwrite mesh.material, material.color, baked aoMap, normalMap, or roughnessMap!
     model.traverse((obj) => {
       if (obj.isMesh) {
-        obj.castShadow = true;
+        const objL = (obj.name || '').toLowerCase();
+        const isSmallDetail = objL.includes('lid') || objL.includes('lamp') || objL.includes('light') || objL.includes('gauge') || objL.includes('mirror') || objL.includes('chain');
+        // Keep crisp real shadows on Player Hero truck body; AI LODs use fast grounded ContactAO shadow quads to slash shadow-pass DC!
+        obj.castShadow = !useLod && !isSmallDetail;
         obj.receiveShadow = true;
 
         const mats = Array.isArray(obj.material) ? obj.material : [obj.material];
@@ -181,11 +184,21 @@ export class VehicleFactory {
               if (!m.roughnessMap) m.roughness = Math.max(m.roughness || 0.86, 0.85);
               m.metalness = 0.0;
             } else if (isMilkCan) {
+              // Smooth brushed aluminum milk cans — clamp roughness & micro-normal scale to eliminate speckled shimmer!
               if (!m.roughnessMap) {
-                m.roughness = Math.max(m.roughness || 0.36, 0.36);
+                m.roughness = Math.max(m.roughness || 0.38, 0.38);
+                m.metalness = Math.min(m.metalness ?? 0.66, 0.66);
+              } else {
+                m.roughness = Math.max(m.roughness || 0.42, 0.42);
                 m.metalness = Math.min(m.metalness ?? 0.70, 0.70);
               }
-              m.envMapIntensity = 0.68;
+              if (m.normalMap && m.normalScale) {
+                m.normalScale.set(
+                  Math.min(m.normalScale.x, 0.22),
+                  Math.min(m.normalScale.y, 0.22)
+                );
+              }
+              m.envMapIntensity = 0.64;
             } else if ((m.clearcoat || 0) > 0.1) {
               // AAA KHR_materials_clearcoat metallic cab paint -> rich golden-hour glints!
               m.envMapIntensity = 1.05;
@@ -253,6 +266,11 @@ export class VehicleFactory {
         cans.push(obj);
       }
     });
+
+    // Lower Haji Arif Langriyal's roof turret anchor by ~0.52m so any roof cannon sits flush on the cab roof!
+    if (config.id === 'haji_arif_langriyal' && anchors.Anchor_RoofTurret) {
+      anchors.Anchor_RoofTurret.position.y -= 0.52;
+    }
 
     // Auto-detect GLB nose direction (+Z vs -Z):
     // If front wheels / headlights have larger Z than rear wheels, rotate model 180 deg around Y so nose points -Z forward!
@@ -349,7 +367,7 @@ export class VehicleFactory {
       taillightMats,
       reverseLightMats,
       isFlippedZ,
-      hasTwinStacks: Boolean(config.hasTwinStacks || (anchors.Anchor_Exhaust_L && anchors.Anchor_Exhaust_R)),
+      hasTwinStacks: Boolean(config.hasTwinStacks),
       nameplate,
       config,
       setFrontMod,

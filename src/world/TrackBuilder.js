@@ -286,10 +286,11 @@ export class TrackBuilder {
     const inCanal = u > 0.39 && u < 0.61;
 
     // Sample exact terrain cross-section piecewise linearly (matches mesh vertices 1:1!)
+    // Road shoulder stays completely flat out to roadHalfWidth + 1.35 so raised Zone 1 berms NEVER clip wheels!
     const knots = [
-      this.roadHalfWidth - 0.3,
-      this.roadHalfWidth + 2.4,
-      this.roadHalfWidth + 6.4,
+      this.roadHalfWidth + 1.35,
+      this.roadHalfWidth + 3.6,
+      this.roadHalfWidth + 7.2,
       40,
       this.terrainHalfWidth,
     ];
@@ -297,7 +298,7 @@ export class TrackBuilder {
       const kLat = Math.sign(lat || 1) * kAbs;
       const kx = f.pos.x + f.right.x * kLat;
       const kz = f.pos.z + f.right.z * kLat;
-      if (kAbs <= this.roadHalfWidth + 0.5) return f.pos.y - 0.04;
+      if (kAbs <= this.roadHalfWidth + 1.45) return f.pos.y - 0.04;
       const noise =
         Math.sin(kx * 0.035 + kz * 0.025) * 2.1 +
         Math.cos(kz * 0.018 - kx * 0.022) * 1.6;
@@ -307,8 +308,8 @@ export class TrackBuilder {
       if (kAbs >= 38) {
         return f.pos.y + 1.6 + noise + (kAbs - 38) * 0.055;
       }
-      if (wRural > 0.35 && Math.abs(kAbs - (this.roadHalfWidth + 2.4)) < 0.6) {
-        const bermWave = 0.55 + Math.sin(kz * 0.09 + kLat) * 0.22;
+      if (wRural > 0.35 && Math.abs(kAbs - (this.roadHalfWidth + 3.6)) < 0.6) {
+        const bermWave = 0.52 + Math.sin(kz * 0.09 + kLat) * 0.20;
         return f.pos.y + bermWave * wRural;
       }
       return f.pos.y - 0.06 + Math.sin(kz * 0.05 + kx * 0.04) * 0.24;
@@ -324,17 +325,17 @@ export class TrackBuilder {
   }
 
   buildTerrainSkirt() {
-    // 10-vertex-wide cross-section per spline sample with sculpted Zone 1 dusty dirt berms,
-    // Zone 2 sunken mud canal banks, and smooth vertex-color zone weights for GLSL FBM+Worley blending!
+    // 10-vertex-wide cross-section per spline sample with flat road shoulders (roadHalfWidth + 1.35)
+    // so Zone 1 dusty dirt berms NEVER encroach into tires, plus Zone 2 canal banks!
     const offsets = [
       -this.terrainHalfWidth,
       -40,
-      -(this.roadHalfWidth + 6.4),
-      -(this.roadHalfWidth + 2.4),  // Raised dusty dirt berm peak in Zone 1!
-      -(this.roadHalfWidth - 0.3),
-      this.roadHalfWidth - 0.3,
-      this.roadHalfWidth + 2.4,     // Raised dusty dirt berm peak in Zone 1!
-      this.roadHalfWidth + 6.4,
+      -(this.roadHalfWidth + 7.2),
+      -(this.roadHalfWidth + 3.6),  // Raised dusty dirt berm peak outside flat shoulder!
+      -(this.roadHalfWidth + 1.35),
+      this.roadHalfWidth + 1.35,
+      this.roadHalfWidth + 3.6,     // Raised dusty dirt berm peak outside flat shoulder!
+      this.roadHalfWidth + 7.2,
       40,
       this.terrainHalfWidth,
     ];
@@ -366,7 +367,7 @@ export class TrackBuilder {
 
         let y = f.pos.y - 0.04;
         const absLat = Math.abs(lat);
-        if (absLat > this.roadHalfWidth + 0.5) {
+        if (absLat > this.roadHalfWidth + 1.45) {
           const noise =
             Math.sin(pt.x * 0.035 + pt.z * 0.025) * 2.1 +
             Math.cos(pt.z * 0.018 - pt.x * 0.022) * 1.6;
@@ -375,9 +376,9 @@ export class TrackBuilder {
             y = -0.68 + Math.max(0, (absLat - 16) * 0.14);
           } else if (absLat >= 38) {
             y = f.pos.y + 1.6 + noise + (absLat - 38) * 0.055;
-          } else if (wRural > 0.35 && Math.abs(absLat - (this.roadHalfWidth + 2.4)) < 0.6) {
-            // Raised dusty dirt berms hugging both edges of the Zone 1 rural dairy road!
-            const bermWave = 0.55 + Math.sin(pt.z * 0.09 + lat) * 0.22;
+          } else if (wRural > 0.35 && Math.abs(absLat - (this.roadHalfWidth + 3.6)) < 0.6) {
+            // Raised dusty dirt berms hugging outside the flat Zone 1 rural dairy shoulder!
+            const bermWave = 0.52 + Math.sin(pt.z * 0.09 + lat) * 0.20;
             y = f.pos.y + bermWave * wRural;
           } else {
             y = f.pos.y - 0.06 + Math.sin(pt.z * 0.05 + pt.x * 0.04) * 0.24;
@@ -430,6 +431,24 @@ export class TrackBuilder {
     const terrain = new THREE.Mesh(geo, terrainMat);
     terrain.receiveShadow = true;
     this.group.add(terrain);
+
+    // Continuous vast Karachi desert floor (4,800m x 4,800m) beneath the spline skirt so the
+    // 3D Map Explorer NEVER cuts off into a blank tan void at any altitude or zoom level!
+    const desertTex = createKarachiNoiseTexture('dirt', this.engine.renderer);
+    desertTex.repeat.set(95, 95);
+    const desertPlaneGeo = new THREE.PlaneGeometry(4800, 4800);
+    desertPlaneGeo.rotateX(-Math.PI / 2);
+    const desertPlaneMat = new THREE.MeshStandardMaterial({
+      color: 0xc29e74,
+      map: desertTex,
+      roughness: 0.97,
+      metalness: 0.0,
+      envMapIntensity: 0.25,
+    });
+    const desertFloor = new THREE.Mesh(desertPlaneGeo, desertPlaneMat);
+    desertFloor.position.set(0, -1.55, -1310);
+    desertFloor.receiveShadow = true;
+    this.group.add(desertFloor);
   }
 
   buildCanalWater() {

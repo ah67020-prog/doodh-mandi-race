@@ -14,7 +14,6 @@ export const COMPETITORS = [
     isFinalizedBespoke: true,
     customGlb: '/assets/models/gujjar_mazda_opt.glb',
     lodGlb: '/assets/models/lod/gujjar_milk_truck_lod.glb',
-    bakedPhysicsGlb: '/assets/models/baked/gujjar_milk_truck_THREEJS_BAKED.glb',
     livery: {
       cabColor: null,
       trimColor: null,
@@ -155,7 +154,6 @@ export const COMPETITORS = [
     isPlayerDefault: false,
     isFinalizedBespoke: true,
     customGlb: '/assets/models/arif_langriyal_opt.glb',
-    bakedPhysicsGlb: '/assets/models/baked/arif_langriyal_THREEJS_BAKED.glb',
     keepCustomBranding: true,
     livery: {
       cabColor: null,

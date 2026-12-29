@@ -56,6 +56,7 @@ export class PlayerController {
     this.rage = 0.0;
     this.overdriveTimer = 0.0;
     this.spilledCans = 0;
+    this.cansRemaining = 24;
     this.heldSpecial = null;
     this.primaryCooldown = 0.0;
     this.slamCooldown = 0.0;
@@ -113,6 +114,7 @@ export class PlayerController {
     this.rage = 0.0;
     this.overdriveTimer = 0.0;
     this.spilledCans = 0;
+    this.cansRemaining = 24;
     this.heldSpecial = null;
     this.primaryCooldown = 0.0;
     this.slamCooldown = 0.0;
@@ -137,7 +139,7 @@ export class PlayerController {
 
   /** Total dynamic truck + milk cargo mass in kg (heavier = stronger momentum, slightly slower accel/braking). */
   get currentMassKg() {
-    const cansLeft = Math.max(0, 24 - this.spilledCans);
+    const cansLeft = Math.max(0, Math.min(24, this.cansRemaining ?? (24 - this.spilledCans)));
     return 3400 + cansLeft * 60; // 4,840 kg fully loaded -> 3,400 kg empty
   }
 
@@ -545,20 +547,27 @@ export class PlayerController {
 
   syncVisuals(dt, steer = 0, roughness = 0.3) {
     const f = this.track.getFrameAt(this.u);
+    const fFront = this.track.getFrameAt(this.u + 0.0011);
+    const fBack = this.track.getFrameAt(this.u - 0.0011);
     this.worldPos.copy(f.pos).addScaledVector(f.right, this.lateral);
+    const roadY = Math.max(f.pos.y, fFront.pos.y, fBack.pos.y);
+    const groundY = Math.max(roadY, this.track.getTerrainY(this.u, this.lateral));
+    this.worldPos.y = groundY;
     this.tangent.copy(f.tangent);
 
-    this.truck.root.position.set(this.worldPos.x, this.worldPos.y + 0.04, this.worldPos.z);
+    this.truck.root.position.set(this.worldPos.x, groundY + 0.055, this.worldPos.z);
     const lookTarget = this.worldPos.clone().add(f.tangent);
     const m = new THREE.Matrix4().lookAt(this.worldPos, lookTarget, f.normal);
     this.truck.root.quaternion.setFromRotationMatrix(m);
     this.truck.root.rotateY(this.headingOffset);
 
-    // Apply spring-damper suspension bounce + cornering body roll + throttle/brake pitch + rollover wreck tilt!
+    // Apply spring-damper suspension bounce + cornering body roll + throttle/brake pitch + exact roll ground-clearance lift!
     const dirtVibe = roughness > 0.5 && Math.abs(this.speed) > 4 ? Math.sin(this.rattlePhase * 2.4) * 0.009 : 0;
-    const damageTilt = this.healthDamageEnabled && this.health < 35 ? 0.045 : 0;
-    this.truck.bodyPivot.position.y = Math.max(-0.05, this.suspensionY + dirtVibe + this.rolloverHop);
-    this.truck.bodyPivot.rotation.z = this.bodyRoll + this.rolloverAngle + damageTilt;
+    const damageTilt = this.healthDamageEnabled && this.health < 25 ? 0.035 : 0;
+    const totalRoll = this.bodyRoll + this.rolloverAngle + damageTilt;
+    const rollLift = Math.abs(Math.sin(totalRoll)) * 1.18 + (1 - Math.cos(totalRoll)) * 0.28;
+    this.truck.bodyPivot.position.y = Math.max(0.0, this.suspensionY + dirtVibe + this.rolloverHop + rollLift);
+    this.truck.bodyPivot.rotation.z = totalRoll;
     this.truck.bodyPivot.rotation.x = this.bodyPitch;
 
     const { fl, fr, rl, rr } = this.truck.wheels;

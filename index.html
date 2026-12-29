@@ -231,7 +231,7 @@
 
     /* Segmented 3-Zone Progress Pills */
     .pills-wrap {
-      pointer-events: none; flex: 1; max-width: 420px;
+      pointer-events: none; flex: 1; max-width: 450px; min-width: 0;
       display: flex; flex-direction: column; align-items: center; gap: 4px;
     }
     .pills-row { display: flex; width: 100%; gap: 5px; }
@@ -251,7 +251,7 @@
 
     /* Live 2D Track Mini-Map */
     .minimap-wrap {
-      position: fixed; top: calc(74px + var(--safe-t)); right: calc(10px + var(--safe-r)); z-index: 12;
+      position: fixed; top: calc(104px + var(--safe-t)); right: calc(10px + var(--safe-r)); z-index: 12;
       background: rgba(11, 17, 32, 0.78); backdrop-filter: blur(6px);
       border: 1px solid rgba(251, 191, 36, 0.40); border-radius: 12px;
       padding: 5px; display: flex; flex-direction: column; align-items: center; gap: 3px;
@@ -299,13 +299,17 @@
     .boost-fill { height: 100%; width: 100%; background: linear-gradient(90deg, #f59e0b, #ef4444); }
 
     .controls-hint {
-      position: fixed; bottom: calc(12px + var(--safe-b)); left: calc(12px + var(--safe-l)); z-index: 12;
-      background: rgba(11, 17, 32, 0.80); border: 1px solid rgba(148, 163, 184, 0.3);
-      border-radius: 10px; padding: 6px 10px; font-size: 10px; color: #cbd5e1; max-width: 280px; line-height: 1.35;
+      position: fixed; bottom: calc(74px + var(--safe-b)); left: calc(12px + var(--safe-l)); z-index: 11;
+      background: rgba(11, 17, 32, 0.78); border: 1px solid rgba(148, 163, 184, 0.28);
+      border-radius: 10px; padding: 5px 9px; font-size: 10px; color: #cbd5e1; max-width: 245px; line-height: 1.32;
+      pointer-events: none;
+    }
+    @media (max-width: 1180px) {
+      .controls-hint { display: none !important; }
     }
 
     .toast {
-      position: fixed; top: calc(108px + var(--safe-t)); left: 50%; transform: translateX(-50%); z-index: 18;
+      position: fixed; top: calc(118px + var(--safe-t)); left: 50%; transform: translateX(-50%); z-index: 18;
       background: rgba(11, 17, 32, 0.92); border: 1.5px solid var(--gold); border-radius: 999px;
       padding: 6px 16px; font-size: 12px; font-weight: 800; color: #fef08a;
       opacity: 0; pointer-events: none; transition: opacity 0.18s ease; white-space: nowrap; max-width: 92vw;
@@ -385,6 +389,7 @@
       .health-wrap { min-width: 112px; margin-top: 4px; }
       .kmh { font-size: 19px; }
       .minimap-wrap { top: calc(106px + var(--safe-t)); right: calc(8px + var(--safe-r)); padding: 4px; }
+      .toast { top: calc(148px + var(--safe-t)); font-size: 11px; padding: 5px 12px; }
       #hud-minimap { width: 64px; height: 82px; }
       .garage-card { width: 100%; max-height: 62dvh; }
       #garage-overlay { align-items: flex-end; justify-content: center; background: linear-gradient(180deg, transparent 0%, rgba(11,17,32,0.55) 100%); }
@@ -618,24 +623,24 @@
           <div class="zone-pill" id="pill-2"><div class="pill-fill" id="pill-2-fill"></div><div class="pill-lbl">2. CANAL</div></div>
           <div class="zone-pill" id="pill-3"><div class="pill-fill" id="pill-3-fill"></div><div class="pill-lbl">3. MANDI</div></div>
         </div>
-        <div id="view-switch-bar" style="display:flex; justify-content:center; flex-wrap:wrap; gap:4px; margin-top:5px; pointer-events:auto;">
-          <button data-cam="HIGH_CHASE" class="active" style="font-size:10px; padding:3px 8px; border-radius:999px;">🎥 High View</button>
-          <button data-cam="HOOD" style="font-size:10px; padding:3px 8px; border-radius:999px;">🪟 Front Hood</button>
-          <button data-cam="SKY" style="font-size:10px; padding:3px 8px; border-radius:999px;">🚁 Sky View</button>
-          <button data-cam="LOW_CHASE" style="font-size:10px; padding:3px 8px; border-radius:999px;">🏎️ Low Chase</button>
-          <button data-cam="ORBIT" style="font-size:10px; padding:3px 8px; border-radius:999px;">🔄 360°</button>
+        <div id="view-switch-bar" style="display:flex; justify-content:center; flex-wrap:nowrap; overflow-x:auto; max-width:100%; gap:3px; margin-top:4px; pointer-events:auto; scrollbar-width:none;">
+          <button data-cam="HIGH_CHASE" class="active" style="font-size:9.5px; padding:3px 6px; border-radius:999px; white-space:nowrap;">🎥 High</button>
+          <button data-cam="HOOD" style="font-size:9.5px; padding:3px 6px; border-radius:999px; white-space:nowrap;">🪟 Hood</button>
+          <button data-cam="SKY" style="font-size:9.5px; padding:3px 6px; border-radius:999px; white-space:nowrap;">🚁 Sky</button>
+          <button data-cam="LOW_CHASE" style="font-size:9.5px; padding:3px 6px; border-radius:999px; white-space:nowrap;">🏎️ Low</button>
+          <button data-cam="ORBIT" style="font-size:9.5px; padding:3px 6px; border-radius:999px; white-space:nowrap;">🔄 360°</button>
         </div>
       </div>
 
-      <div class="card">
-        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:4px;">
+      <div class="card" style="padding:5px 8px;">
+        <div style="display:flex; flex-wrap:wrap; align-items:center; justify-content:flex-end; gap:3px;">
           <span style="font-weight:800; color:#fbbf24; font-size:10px;" id="hud-fps">60 FPS</span>
-          <button id="btn-cam-cycle" style="background:#1e3a8a; border-color:#60a5fa;" title="Switch Camera [V]">📷 Chase</button>
-          <button id="btn-race-map" style="background:#065f46; border-color:#34d399;" title="3D Map View [M]">🗺️ Map</button>
-          <button id="btn-autogas" title="Toggle Auto-Gas for Mobile">🚗 Auto</button>
-          <button id="btn-mute" class="active">🔊</button>
-          <button id="btn-gfx-toggle" style="background:#0284c7; border-color:#38bdf8;">⚙️</button>
-          <button id="btn-open-garage">🏠</button>
+          <button id="btn-cam-cycle" style="background:#1e3a8a; border-color:#60a5fa; padding:4px 7px; font-size:11px;" title="Switch Camera [V]">📷 Chase</button>
+          <button id="btn-race-map" style="background:#065f46; border-color:#34d399; padding:4px 7px; font-size:11px;" title="3D Map View [M]">🗺️ Map</button>
+          <button id="btn-autogas" style="padding:4px 7px; font-size:11px;" title="Toggle Auto-Gas for Mobile">🚗 Auto</button>
+          <button id="btn-mute" class="active" style="padding:4px 7px; font-size:11px;">🔊</button>
+          <button id="btn-gfx-toggle" style="background:#0284c7; border-color:#38bdf8; padding:4px 7px; font-size:11px;">⚙️</button>
+          <button id="btn-open-garage" style="padding:4px 7px; font-size:11px;">🏠</button>
         </div>
         <div class="gfx-drawer" id="gfx-drawer">
           <div class="btn-row" style="margin-top:0; margin-bottom:6px;">

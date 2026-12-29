@@ -564,39 +564,60 @@ export class DustParticles {
       const emitChance = isBoost ? 1.0 : isTwinStack ? 0.72 : isPlayer ? 0.55 : 0.30;
 
       if (Math.random() < emitChance) {
-        // Emit ONLY from embedded silencer anchor(s) actually present on this truck!
-        const activePipes = [];
-        if (anchors.Anchor_Exhaust_L) activePipes.push(anchors.Anchor_Exhaust_L);
-        if (anchors.Anchor_Exhaust_R) activePipes.push(anchors.Anchor_Exhaust_R);
+        // Emit ONLY from real twin vertical chrome stacks (Gujjar Dairy) OR the rear-left underbody silencer tailpipe!
+        // Never emit mid-chassis under the cab where dark smoke rises up through the roof!
+        const pipeWorldPositions = [];
+        if (isTwinStack) {
+          if (anchors.Anchor_Exhaust_L) {
+            const pL = new THREE.Vector3();
+            anchors.Anchor_Exhaust_L.getWorldPosition(pL);
+            pipeWorldPositions.push(pL);
+          }
+          if (anchors.Anchor_Exhaust_R) {
+            const pR = new THREE.Vector3();
+            anchors.Anchor_Exhaust_R.getWorldPosition(pR);
+            pipeWorldPositions.push(pR);
+          }
+        }
+        if (pipeWorldPositions.length === 0) {
+          // Real rear-left underbody Mazda T3500 silencer exit behind the rear bumper
+          pipeWorldPositions.push(
+            new THREE.Vector3(
+              wp.x - tx * 2.45 - rx * 0.62,
+              wp.y + 0.34,
+              wp.z - tz * 2.45 - rz * 0.62
+            )
+          );
+        }
 
-        for (let pIdx = 0; pIdx < activePipes.length; pIdx++) {
-          activePipes[pIdx].getWorldPosition(this._tmpVec);
+        for (let pIdx = 0; pIdx < pipeWorldPositions.length; pIdx++) {
+          this._tmpVec.copy(pipeWorldPositions[pIdx]);
 
-          // Tight realistic nozzle jet right out of the silencer mouth that expands softly into turbulent diesel smoke
+          // Tight realistic nozzle jet right out of the silencer mouth that expands softly behind the truck
           const puffsThisPipe = isBoost ? 2 : 1;
           for (let k = 0; k < puffsThisPipe; k++) {
-            const dark = isBoost ? 0.11 + Math.random() * 0.05 : isTwinStack ? 0.16 : 0.24;
-            const jetBack = -(isBoost ? 5.6 + speed * 0.18 : 2.6 + speed * 0.12);
+            const dark = isBoost ? 0.16 + Math.random() * 0.06 : isTwinStack ? 0.20 : 0.28;
+            const jetBack = -(isBoost ? 6.5 + speed * 0.22 : 3.2 + speed * 0.14);
             const upVel = isTwinStack
-              ? (isBoost ? 4.4 : 2.6) + Math.random() * 1.1
-              : (isBoost ? 0.35 : 0.55) + Math.random() * 0.45;
-            const spread = isBoost ? 0.45 : 0.32;
+              ? (isBoost ? 3.8 : 2.2) + Math.random() * 0.9
+              : (isBoost ? 0.12 : 0.18) + Math.random() * 0.22;
+            const spread = isBoost ? 0.38 : 0.25;
 
             this.spawnSprite(
-              this._tmpVec.x + tx * (k * -0.16) + (Math.random() - 0.5) * 0.04,
+              this._tmpVec.x + tx * (k * -0.18) + (Math.random() - 0.5) * 0.04,
               this._tmpVec.y + (Math.random() - 0.5) * 0.04,
-              this._tmpVec.z + tz * (k * -0.16) + (Math.random() - 0.5) * 0.04,
+              this._tmpVec.z + tz * (k * -0.18) + (Math.random() - 0.5) * 0.04,
               tx * jetBack + rx * (Math.random() - 0.5) * spread,
               upVel,
               tz * jetBack + rz * (Math.random() - 0.5) * spread,
               dark, dark, dark + 0.015,
-              isBoost ? 0.46 : isTwinStack ? 0.34 : 0.22, // Soft realistic translucent diesel plume
-              isBoost ? 0.14 : 0.11,                      // Starts tight right at the metal silencer mouth!
-              isBoost ? 1.55 + Math.random() * 0.45 : isTwinStack ? 1.25 : 0.85,
-              isBoost ? 0.78 + Math.random() * 0.25 : 0.62 + Math.random() * 0.22,
-              isTwinStack ? 0.85 : 1.15,                  // Natural warm thermal rise as smoke drifts back
-              0.90,
-              isBoost ? 1.9 : 1.35,                       // Swirling curl turbulence
+              isBoost ? 0.34 : isTwinStack ? 0.26 : 0.16, // Subtle realistic translucent diesel wisp
+              isBoost ? 0.12 : 0.10,
+              isBoost ? 1.15 + Math.random() * 0.35 : isTwinStack ? 0.95 : 0.65,
+              isBoost ? 0.62 + Math.random() * 0.20 : 0.48 + Math.random() * 0.18,
+              isTwinStack ? 0.65 : 0.28,
+              0.88,
+              isBoost ? 1.4 : 1.0,
               KIND_EXHAUST
             );
           }

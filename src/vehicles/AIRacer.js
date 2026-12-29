@@ -144,34 +144,35 @@ export class AIRacer {
     if (this.hitFlashTimer > 0) this.hitFlashTimer = Math.max(0, this.hitFlashTimer - dt);
     if (this.attackCooldown > 0) this.attackCooldown = Math.max(0, this.attackCooldown - dt);
 
-    // Physical Rollover Animation State (rolls 95 deg -> slides -> smoothly rights back onto wheels!)
+    // Physical Rollover Animation State (dramatic 70 deg side-slide cleanly ABOVE the road -> smoothly rights onto wheels!)
     if (this.rolloverTimer > 0) {
       this.rolloverTimer = Math.max(0, this.rolloverTimer - dt);
       const elapsed = 2.85 - this.rolloverTimer;
       if (elapsed < 0.55) {
         // Violent flip up onto side + airborne hop!
         const p = elapsed / 0.55;
-        this.rolloverAngle = this.rolloverDir * (Math.PI * 0.54) * Math.sin(p * Math.PI * 0.5);
-        this.rolloverYaw = this.rolloverDir * 0.42 * p;
-        this.rolloverHop = Math.sin(p * Math.PI) * 1.15;
+        this.rolloverAngle = this.rolloverDir * 1.22 * Math.sin(p * Math.PI * 0.5);
+        this.rolloverYaw = this.rolloverDir * 0.36 * p;
+        this.rolloverHop = Math.sin(p * Math.PI) * 0.95;
       } else if (elapsed < 2.15) {
         // Sliding on side in dirt/sparks with slight rock
-        this.rolloverAngle = this.rolloverDir * (Math.PI * 0.52 + Math.sin(elapsed * 14) * 0.06);
-        this.rolloverYaw = this.rolloverDir * 0.42;
-        this.rolloverHop = 0.55;
+        this.rolloverAngle = this.rolloverDir * (1.18 + Math.sin(elapsed * 14) * 0.05);
+        this.rolloverYaw = this.rolloverDir * 0.36;
+        this.rolloverHop = 0.28;
       } else {
         // Smooth recovery back upright with restored stability
         const rec = (elapsed - 2.15) / 0.70;
         const ease = 1 - Math.min(1, rec);
-        this.rolloverAngle = this.rolloverDir * (Math.PI * 0.52) * ease;
-        this.rolloverYaw = this.rolloverDir * 0.42 * ease;
-        this.rolloverHop = 0.55 * ease;
+        this.rolloverAngle = this.rolloverDir * 1.18 * ease;
+        this.rolloverYaw = this.rolloverDir * 0.36 * ease;
+        this.rolloverHop = 0.28 * ease;
       }
       if (this.rolloverTimer <= 0) {
         this.rolloverAngle = 0;
         this.rolloverYaw = 0;
         this.rolloverHop = 0;
         this.stability = 100;
+        this.fireTimer = 0; // Extinguish flame icon cleanly on full recovery!
       }
     } else if (this.stability < 100 && this.fireTimer <= 0) {
       this.stability = Math.min(100, this.stability + dt * 3.5);
@@ -246,8 +247,8 @@ export class AIRacer {
     this.lateralVel = THREE.MathUtils.lerp(this.lateralVel, steerCmd * 6.5, Math.min(1, dt * 4.5));
     this.lateral = THREE.MathUtils.clamp(
       this.lateral + this.lateralVel * dt,
-      -(f.roadHalfWidth + 0.8),
-      f.roadHalfWidth + 0.8
+      -(f.roadHalfWidth - 1.15),
+      f.roadHalfWidth - 1.15
     );
 
     this.u = THREE.MathUtils.clamp(this.u + (this.speed * dt) / this.track.totalLength, 0.008, 0.996);
@@ -270,10 +271,15 @@ export class AIRacer {
 
   syncVisuals(dt, steerCmd = 0) {
     const f = this.track.getFrameAt(this.u);
+    const fFront = this.track.getFrameAt(this.u + 0.0011);
+    const fBack = this.track.getFrameAt(this.u - 0.0011);
     this.worldPos.copy(f.pos).addScaledVector(f.right, this.lateral);
+    const roadY = Math.max(f.pos.y, fFront.pos.y, fBack.pos.y);
+    const groundY = Math.max(roadY, this.track.getTerrainY(this.u, this.lateral));
+    this.worldPos.y = groundY;
     this.tangent.copy(f.tangent);
 
-    this.truck.root.position.set(this.worldPos.x, this.worldPos.y + 0.04, this.worldPos.z);
+    this.truck.root.position.set(this.worldPos.x, groundY + 0.055, this.worldPos.z);
     const lookTarget = this.worldPos.clone().add(f.tangent);
     const m = new THREE.Matrix4().lookAt(this.worldPos, lookTarget, f.normal);
     this.truck.root.quaternion.setFromRotationMatrix(m);
@@ -281,8 +287,11 @@ export class AIRacer {
     this.truck.root.rotateY(-steerCmd * 0.11 + this.rolloverYaw + spinYaw);
 
     const roughness = f.zone.id === 'FARMS_DIRT' ? 0.8 : f.inWater ? 0.55 : 0.25;
-    this.truck.bodyPivot.rotation.z = this.bodyRoll + this.rolloverAngle;
-    this.truck.bodyPivot.position.y = Math.sin(this.rattlePhase * 1.6) * 0.015 * roughness + this.rolloverHop;
+    const totalRoll = this.bodyRoll + this.rolloverAngle;
+    // Exact geometric ground-clearance lift so tilting/rolling NEVER pushes wheels or side panels into the road!
+    const rollLift = Math.abs(Math.sin(totalRoll)) * 1.18 + (1 - Math.cos(totalRoll)) * 0.28;
+    this.truck.bodyPivot.rotation.z = totalRoll;
+    this.truck.bodyPivot.position.y = Math.max(0, Math.sin(this.rattlePhase * 1.6) * 0.015 * roughness + this.rolloverHop + rollLift);
 
     const { fl, fr, rl, rr } = this.truck.wheels;
     const pivots = this.truck.steerPivots || {};

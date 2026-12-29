@@ -200,45 +200,19 @@ export class KarachiTruckCombatPhysics {
     const speedRatio = Math.min(1.6, Math.abs(input.speed || 0) / 30.0);
     const steer = (input.steer || 0) + (st.slipTimer > 0 ? Math.sin(performance.now() * 0.025) * 0.85 : 0);
 
-    // 1. Lateral G-Force Body Roll (top-heavy milk cans make Mazda T3500 lean dramatically on hard overtakes!)
-    const targetRoll = -steer * speedRatio * 0.24; // up to ~14 degrees normal lean
-    const rollSpring = 26.0;
-    const rollDamp = 5.2;
+    // 1. Lateral G-Force Body Roll (top-heavy Mazda lean — clamped to realistic ±13 deg so trucks NEVER flip underground!)
+    const targetRoll = THREE.MathUtils.clamp(-steer * speedRatio * 0.18, -0.22, 0.22);
+    const rollSpring = 32.0;
+    const rollDamp = 7.2;
 
-    if (!st.isRolledOver) {
-      const rollAcc = (targetRoll - st.rollAngle) * rollSpring - st.rollVel * rollDamp;
-      st.rollVel += rollAcc * dt;
-      st.rollAngle += st.rollVel * dt;
+    const rollAcc = (targetRoll - st.rollAngle) * rollSpring - st.rollVel * rollDamp;
+    st.rollVel = THREE.MathUtils.clamp(st.rollVel + rollAcc * dt, -2.6, 2.6);
+    st.rollAngle = THREE.MathUtils.clamp(st.rollAngle + st.rollVel * dt, -0.24, 0.24);
+    st.isRolledOver = false;
 
-      // High-speed milk-can shake-loose on extreme lateral cornering / slams
-      if (Math.abs(st.rollAngle) > 0.23 && Math.random() < dt * 2.4 && st.cansRemaining > 0) {
-        this.spawnFallingMilkCan(st, input.speed || 20, Math.sign(st.rollAngle) * 3.5);
-      }
-
-      // Check true Side-Rollover threshold (> 36 degrees from slam + sharp turn / curb hit)
-      if (Math.abs(st.rollAngle) > 0.62) {
-        st.isRolledOver = true;
-        st.rolloverSide = Math.sign(st.rollAngle) || 1;
-        st.rolloverTimer = 2.6; // auto-recover after 2.6s dramatic slide
-        // Spill a whole avalanche of 6 milk cans!
-        for (let i = 0; i < 6; i++) {
-          this.spawnFallingMilkCan(st, input.speed || 18, st.rolloverSide * (3 + Math.random() * 4));
-        }
-      }
-    } else {
-      // Grinding slide on its side (90 deg roll) + golden Taj arch sparks!
-      const sideTarget = st.rolloverSide * (Math.PI * 0.48);
-      st.rollAngle += (sideTarget - st.rollAngle) * Math.min(1, dt * 8.0);
-      st.rolloverTimer -= dt;
-      if (Math.random() < dt * 24) {
-        const sparkPos = st.root.position.clone().add(new THREE.Vector3(st.rolloverSide * 1.1, 0.25, 0));
-        this.spawnSparks(sparkPos, 3);
-      }
-      if (st.rolloverTimer <= 0) {
-        st.isRolledOver = false;
-        st.rollAngle = 0;
-        st.rollVel = 0;
-      }
+    // High-speed milk-can shake-loose on extreme lateral cornering / slams
+    if (Math.abs(st.rollAngle) > 0.20 && Math.random() < dt * 1.4 && st.cansRemaining > 0) {
+      this.spawnFallingMilkCan(st, input.speed || 20, Math.sign(st.rollAngle) * 3.0);
     }
 
     // 2. Braking Nose-Dive & NOS Acceleration Squat (pitch)

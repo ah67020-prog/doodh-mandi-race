@@ -33,20 +33,75 @@ export class EnvironmentProps {
     this.group = new THREE.Group();
     this.group.name = 'KarachiEnvironmentProps';
     this._cheeringFarmers = [];
+    this._cheeringFarmerInst = null;
+    this._cheeringDummy = new THREE.Object3D();
     this._cattleCrossings = [];
     this._animTime = 0;
+  }
+
+  /**
+   * Batches any repeated single- or multi-mesh GLB prop into THREE.InstancedMesh
+   * (1 draw call per unique sub-mesh across ALL placements, preserving 100% of embedded glTF materials!).
+   */
+  addInstancedGLB(templateRoot, placements, castShadow = true, receiveShadow = true) {
+    if (!templateRoot || !placements || placements.length === 0) return [];
+    templateRoot.updateMatrixWorld(true);
+    const invRoot = templateRoot.matrixWorld.clone().invert();
+    const parts = [];
+    templateRoot.traverse((obj) => {
+      if (!obj.isMesh || !obj.geometry || !obj.material) return;
+      const localMat = invRoot.clone().multiply(obj.matrixWorld);
+      parts.push({ geometry: obj.geometry, material: obj.material, localMat });
+    });
+
+    const dummy = new THREE.Object3D();
+    const combined = new THREE.Matrix4();
+    const created = [];
+    for (const part of parts) {
+      const inst = new THREE.InstancedMesh(part.geometry, part.material, placements.length);
+      inst.castShadow = castShadow;
+      inst.receiveShadow = receiveShadow;
+      for (let i = 0; i < placements.length; i++) {
+        const pl = placements[i];
+        dummy.position.set(pl.x, pl.y, pl.z);
+        dummy.rotation.set(0, pl.yaw || 0, 0);
+        const s = pl.scale ?? 1.0;
+        dummy.scale.set(s, s, s);
+        dummy.updateMatrix();
+        combined.copy(dummy.matrix).multiply(part.localMat);
+        inst.setMatrixAt(i, combined);
+      }
+      inst.instanceMatrix.needsUpdate = true;
+      inst.computeBoundingSphere();
+      this.group.add(inst);
+      created.push({ inst, localMat: part.localMat });
+    }
+    return created;
   }
 
   update(dt) {
     WIND_UNIFORM.value += dt;
     this._animTime += dt;
 
-    // Lively subtle cheering bob for farmers at Bhains Colony Start & Doodh Mandi Finish!
-    for (let i = 0; i < this._cheeringFarmers.length; i++) {
-      const f = this._cheeringFarmers[i];
-      const wave = Math.sin(this._animTime * f.freq + f.phase);
-      f.mesh.position.y = f.baseY + Math.max(0, wave) * f.amp;
-      f.mesh.rotation.z = Math.sin(this._animTime * (f.freq * 0.5) + f.phase) * 0.045;
+    // Lively subtle cheering bob for instanced farmers at Bhains Colony Start & Doodh Mandi Finish (1 DC)!
+    if (this._cheeringFarmerInst && this._cheeringFarmers.length > 0) {
+      const d = this._cheeringDummy;
+      const combined = new THREE.Matrix4();
+      for (let i = 0; i < this._cheeringFarmers.length; i++) {
+        const f = this._cheeringFarmers[i];
+        const wave = Math.sin(this._animTime * f.freq + f.phase);
+        d.position.set(f.x, f.baseY + Math.max(0, wave) * f.amp, f.z);
+        d.rotation.set(0, f.yaw, Math.sin(this._animTime * (f.freq * 0.5) + f.phase) * 0.045);
+        d.scale.set(1, 1, 1);
+        d.updateMatrix();
+        for (const part of this._cheeringFarmerInst) {
+          combined.copy(d.matrix).multiply(part.localMat);
+          part.inst.setMatrixAt(i, combined);
+        }
+      }
+      for (const part of this._cheeringFarmerInst) {
+        part.inst.instanceMatrix.needsUpdate = true;
+      }
     }
   }
 
@@ -170,6 +225,7 @@ export class EnvironmentProps {
       bazaar2Gltf,
       bazaar3Gltf,
       oldTreeGltf,
+      skylineGltf,
     ] = await Promise.all([
       this.engine.loadGLB('/assets/models/props/barra_farm.glb').catch(() => null),
       this.engine.loadGLB('/assets/models/environment/buffalo_standing.glb').catch(() =>
@@ -184,7 +240,22 @@ export class EnvironmentProps {
       this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_2.glb').catch(() => null),
       this.engine.loadGLB('/assets/models/sketchfab/karachi_bazaar_house_3.glb').catch(() => null),
       this.engine.loadGLB('/assets/models/sketchfab/karachi_old_tree.glb').catch(() => null),
+      this.engine.loadGLB('/assets/models/environment/karachi_skyline_horizon.glb').catch(() => null),
     ]);
+
+    // Mount 360° Karachi Skyline Horizon Ring around the entire 2.6 km track for immersive 3D Map Explorer & driving views!
+    if (skylineGltf?.scene) {
+      const skyRing = skylineGltf.scene;
+      skyRing.position.set(0, -1.6, -1310);
+      skyRing.scale.set(8.2, 2.2, 8.2);
+      skyRing.traverse((o) => {
+        if (o.isMesh) {
+          o.castShadow = false;
+          o.receiveShadow = false;
+        }
+      });
+      this.group.add(skyRing);
+    }
 
     // Batched AO matrices -> ONLY 2 draw calls for ALL ground contact shadows across the entire 2.6km map!
     this._canopyAoSpots = [];
@@ -275,36 +346,38 @@ export class EnvironmentProps {
         childHouses.push({ scene: wrap, w: sz.x, d: sz.z });
       });
 
-      if (childHouses.length > 0) {
-        let hIdx = 0;
-        for (let u = 0.045; u < 0.36; u += 0.030) {
-          const side = hIdx % 2 === 0 ? -1 : 1;
-          const house = childHouses[hIdx % childHouses.length];
-          hIdx++;
-          if (Math.abs(u - 0.06) < 0.015 && side === 1) continue; // Keep clear of Hero Barra Farm
-          const f = this.track.getFrameAt(u);
-          const lat = side * (this.track.roadHalfWidth + 14.2 + (hIdx % 3) * 2.2);
-          const p = f.pos.clone().addScaledVector(f.right, lat);
-          const gy = this.track.getTerrainY(u, lat);
-          const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+        if (mudPack) {
+          const mudSpotsByIdx = childHouses.map(() => []);
+          let hIdx = 0;
+          for (let u = 0.045; u < 0.36; u += 0.030) {
+            const side = hIdx % 2 === 0 ? -1 : 1;
+            const cIdx = hIdx % childHouses.length;
+            const house = childHouses[cIdx];
+            hIdx++;
+            if (Math.abs(u - 0.06) < 0.015 && side === 1) continue; // Keep clear of Hero Barra Farm
+            const f = this.track.getFrameAt(u);
+            const lat = side * (this.track.roadHalfWidth + 14.2 + (hIdx % 3) * 2.2);
+            const p = f.pos.clone().addScaledVector(f.right, lat);
+            const gy = this.track.getTerrainY(u, lat);
+            const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
 
-          const inst = house.scene.clone(true);
-          inst.position.set(p.x, gy - 0.08, p.z);
-          inst.rotation.y = yaw;
-          this.group.add(inst);
-          this.addRectAO(p.x, gy, p.z, yaw, Math.max(4, house.w * 1.15), Math.max(4, house.d * 1.15));
+            mudSpotsByIdx[cIdx].push({ x: p.x, y: gy - 0.22, z: p.z, yaw, scale: 1.0 });
+            this.addRectAO(p.x, gy, p.z, yaw, Math.max(4, house.w * 1.15), Math.max(4, house.d * 1.15));
+          }
+          childHouses.forEach((h, i) => {
+            if (mudSpotsByIdx[i].length > 0) this.addInstancedGLB(h.scene, mudSpotsByIdx[i], false, true);
+          });
         }
-      }
     }
 
-    // B. Line BOTH sides of Zone 3 (Karachi Bazaar) with karachi_bazaar_house_1, 2 & 3 (embedded textures untouched!)
+    // B. Line BOTH sides of Zone 3 (Karachi Bazaar) with INSTANCED karachi_bazaar_house_1, 2 & 3
+    // (cuts ~150 draw calls down to ~6 DC while keeping embedded textures untouched + seated flush on slopes!)
     if (bazaarBuildings.length > 0) {
       const prepared = bazaarBuildings.map((tpl) => {
-        enableShadows(tpl);
         tpl.updateMatrixWorld(true);
         const box = new THREE.Box3().setFromObject(tpl);
         const sz = box.getSize(new THREE.Vector3());
-        return { scene: tpl, w: sz.x, d: sz.z, minY: box.min.y };
+        return { scene: tpl, w: sz.x, d: sz.z, minY: box.min.y, spots: [] };
       });
 
       let bIdx = 0;
@@ -319,62 +392,42 @@ export class EnvironmentProps {
           // Front storefront faces inward toward the Karachi Bazaar road!
           const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
 
-          const clone = item.scene.clone(true);
-          clone.position.set(p.x, gy - item.minY - 0.08, p.z);
-          clone.rotation.y = yaw;
-          this.group.add(clone);
+          // Seat -0.42m deeper into sloped Karachi terrain so ZERO corners hover above the ground!
+          item.spots.push({ x: p.x, y: gy - item.minY - 0.42, z: p.z, yaw, scale: 1.0 });
           this.addRectAO(p.x, gy, p.z, yaw, Math.max(5, item.w * 1.15), Math.max(6, item.d * 1.15));
         }
       }
+      for (const item of prepared) {
+        this.addInstancedGLB(item.scene, item.spots, false, true);
+      }
     }
 
-    // C. Hero Landmark Old Trees at major Karachi junctions (Cattle Colony Start, Malir Canal Entrance & Bazaar Gateway!)
+    // C. Instanced Hero Landmark Old Trees at major Karachi junctions (1 DC total!)
     if (oldTree) {
-      enableShadows(oldTree);
       const junctions = [
         { u: 0.028, side: -1, extraLat: 13.5, scale: 1.0 },
         { u: 0.365, side: 1, extraLat: 14.0, scale: 1.05 },
         { u: 0.612, side: -1, extraLat: 14.5, scale: 0.95 },
       ];
+      const spots = [];
       for (const j of junctions) {
         const f = this.track.getFrameAt(j.u);
         const lat = j.side * (this.track.roadHalfWidth + j.extraLat);
         const p = f.pos.clone().addScaledVector(f.right, lat);
         const gy = this.track.getTerrainY(j.u, lat);
-        const clone = oldTree.clone(true);
-        clone.position.set(p.x, gy - 0.42, p.z);
-        clone.rotation.y = j.u * 40;
-        clone.scale.setScalar(j.scale);
-        this.group.add(clone);
+        spots.push({ x: p.x, y: gy - 0.42, z: p.z, yaw: j.u * 40, scale: j.scale });
         this.addCanopyAO(p.x, gy, p.z, j.scale * 1.35);
       }
+      this.addInstancedGLB(oldTree, spots, true, true);
     }
   }
 
   /**
-   * Distributes verified Sketchfab buildings, lush nature trees & Pakistani spectators
-   * cleanly across Zones 1, 2 & 3 — grounded to exact track.getTerrainY(u, lat) with ZERO floating or clipping!
+   * Distributes verified Sketchfab lush nature trees & Pakistani spectators via InstancedMesh
+   * cleanly across Zones 1, 2 & 3 — grounded to exact track.getTerrainY(u, lat) with minimal draw calls!
    */
   buildSketchfabWorldProps(sketchfab) {
-    const placeSketchfab = (item, u, side, extraLat, extraYaw = 0, scale = 1.0, yOff = -0.04, isCanopy = false) => {
-      const f = this.track.getFrameAt(u);
-      const clone = item.scene.clone(true);
-      const lat = side * (this.track.roadHalfWidth + extraLat);
-      const p = f.pos.clone().addScaledVector(f.right, lat);
-      const groundY = this.track.getTerrainY(u, lat);
-      const yaw = Math.atan2(f.tangent.x, f.tangent.z) + extraYaw;
-      clone.position.set(p.x, groundY + yOff, p.z);
-      clone.rotation.y = yaw;
-      clone.scale.setScalar(scale);
-      this.group.add(clone);
-      if (isCanopy) {
-        this.addCanopyAO(p.x, groundY, p.z, scale * 1.15);
-      } else {
-        this.addRectAO(p.x, groundY, p.z, yaw, (item.width || 4) * scale * 1.1, (item.length || 4) * scale * 1.1);
-      }
-    };
-
-    // A. PROP_NATURE (Verified full-canopy Big Old Tree & Rally Hero Tree) grounded cleanly on Zone 1 & Zone 2 hills!
+    // A. PROP_NATURE (Instanced full-canopy Big Old Tree & Rally Hero Tree) grounded cleanly on Zone 1 & Zone 2 hills!
     const natureItems = (sketchfab.byCategory.PROP_NATURE || []).filter((it) => !it.file.includes('boulder') && !it.file.includes('olive'));
     natureItems.forEach((item, idx) => {
       const spots = [
@@ -384,24 +437,37 @@ export class EnvironmentProps {
         { u: 0.365 + idx * 0.020, side: idx % 2 === 0 ? 1 : -1, lat: 14.2 },
         { u: 0.605 + idx * 0.020, side: idx % 2 === 0 ? -1 : 1, lat: 15.0 },
       ];
+      const placements = [];
       for (const s of spots) {
-        placeSketchfab(item, s.u, s.side, s.lat, s.u * 40 + idx, 0.92, -0.10, true);
+        const f = this.track.getFrameAt(s.u);
+        const lat = s.side * (this.track.roadHalfWidth + s.lat);
+        const p = f.pos.clone().addScaledVector(f.right, lat);
+        const groundY = this.track.getTerrainY(s.u, lat);
+        const yaw = Math.atan2(f.tangent.x, f.tangent.z) + s.u * 40 + idx;
+        placements.push({ x: p.x, y: groundY - 0.12, z: p.z, yaw, scale: 0.92 });
+        this.addCanopyAO(p.x, groundY, p.z, 0.92 * 1.15);
       }
+      this.addInstancedGLB(item.scene, placements, false, true);
     });
 
-    // B. Keep Sketchfab buildings handled cleanly by buildKarachiDeployedLandmarks (zero duplicate overlapping buildings!)
-
-    // C. PROP_ROAD_DETAIL (Real Pakistani Spectators cheering safely behind the road shoulder!)
+    // C. PROP_ROAD_DETAIL (Instanced Pakistani Spectators cheering safely behind the road shoulder!)
     const detailItems = sketchfab.byCategory.PROP_ROAD_DETAIL || [];
     detailItems.forEach((item) => {
       if (item.file.includes('spectator')) {
+        const placements = [];
         for (const [u, side] of [
           [0.032, -1], [0.052, 1], [0.088, -1], [0.145, 1],
           [0.375, -1], [0.625, 1], [0.685, -1], [0.785, 1], [0.905, -1],
         ]) {
-          // Spectator faces -Z -> rotate +/-PI/2 so they face inward watching the passing Mazdas!
-          placeSketchfab(item, u, side, 3.8, side > 0 ? Math.PI / 2 : -Math.PI / 2, 1.0, -0.02, false);
+          const f = this.track.getFrameAt(u);
+          const lat = side * (this.track.roadHalfWidth + 3.8);
+          const p = f.pos.clone().addScaledVector(f.right, lat);
+          const groundY = this.track.getTerrainY(u, lat);
+          const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? Math.PI / 2 : -Math.PI / 2);
+          placements.push({ x: p.x, y: groundY - 0.02, z: p.z, yaw, scale: 1.0 });
+          this.addRectAO(p.x, groundY, p.z, yaw, 1.0, 1.0);
         }
+        this.addInstancedGLB(item.scene, placements, false, true);
       }
     });
   }
@@ -672,8 +738,13 @@ export class EnvironmentProps {
       });
     };
 
-    // 1. Rich Zone 1 (Cattle Colony) Grazing Herds of Real Water Buffaloes & Sahiwal Cows + Tending Farmers
+    // 1. Rich Zone 1 (Cattle Colony) INSTANCED Grazing Herds of Real Water Buffaloes & Sahiwal Cows + Tending Farmers
+    // (cuts ~60 cloned mesh draw calls down to 5 InstancedMesh draw calls!)
     if (realBuffalo || realCow) {
+      const buffSpots = [];
+      const cowSpots = [];
+      const tendFarmerSpots = [];
+
       let herdIdx = 0;
       for (let u = 0.028; u < 0.362; u += 0.038) {
         const side = herdIdx % 2 === 0 ? -1 : 1;
@@ -681,25 +752,19 @@ export class EnvironmentProps {
         const count = 3;
         for (let k = 0; k < count; k++) {
           const isCow = (k + herdIdx) % 2 === 1 && realCow;
-          const tpl = isCow ? realCow : (realBuffalo || realCow);
           const uSpot = u + (k - 1) * 0.0042;
           const f = this.track.getFrameAt(uSpot);
           const lat = side * (this.track.roadHalfWidth + 6.0 + k * 2.15 + ((herdIdx + k) % 2) * 1.1);
           const pos = f.pos.clone().addScaledVector(f.right, lat);
           const gy = this.track.getTerrainY(uSpot, lat);
-          // Natural varied grazing angles (mostly facing toward or angled along the road/troughs)
           const yaw =
             Math.atan2(f.tangent.x, f.tangent.z) +
             (side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5) +
             ((k - 1) * 0.65);
-
-          const animal = tpl.clone(true);
-          animal.position.set(pos.x, gy - 0.015, pos.z);
-          animal.rotation.y = yaw;
           const sc = 0.94 + ((herdIdx * 7 + k * 3) % 5) * 0.04;
-          animal.scale.setScalar(sc);
-          enableShadowsOnly(animal);
-          this.group.add(animal);
+          const pl = { x: pos.x, y: gy - 0.015, z: pos.z, yaw, scale: sc };
+          if (isCow) cowSpots.push(pl);
+          else buffSpots.push(pl);
           this.addRectAO(pos.x, gy, pos.z, yaw, 2.2 * sc, 2.9 * sc);
         }
 
@@ -710,16 +775,15 @@ export class EnvironmentProps {
           const lat = side * (this.track.roadHalfWidth + 5.1);
           const pos = f.pos.clone().addScaledVector(f.right, lat);
           const gy = this.track.getTerrainY(uFarmer, lat);
-          // Farmer faces -Z natively -> rotate inward to face the racing Mazdas!
           const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
-          const farmer = realFarmer.clone(true);
-          farmer.position.set(pos.x, gy - 0.01, pos.z);
-          farmer.rotation.y = yaw;
-          enableShadowsOnly(farmer);
-          this.group.add(farmer);
+          tendFarmerSpots.push({ x: pos.x, y: gy - 0.01, z: pos.z, yaw, scale: 1.0 });
           this.addRectAO(pos.x, gy, pos.z, yaw, 0.95, 0.95);
         }
       }
+
+      if (realBuffalo && buffSpots.length > 0) this.addInstancedGLB(realBuffalo, buffSpots, false, true);
+      if (realCow && cowSpots.length > 0) this.addInstancedGLB(realCow, cowSpots, false, true);
+      if (realFarmer && tendFarmerSpots.length > 0) this.addInstancedGLB(realFarmer, tendFarmerSpots, false, true);
 
       // 2. Occasional Real Water Buffalo & Sahiwal Cow Crossing Hazards strictly on Zone 1 Dirt Road!
       const crossingDefs = [
@@ -763,17 +827,15 @@ export class EnvironmentProps {
       }
     }
 
-    // 3. Cheering Pakistani Dairy Farmers at Bhains Colony Start & Doodh Mandi Finish!
+    // 3. Instanced Cheering Pakistani Dairy Farmers at Bhains Colony Start & Doodh Mandi Finish (1 DC!)
     if (realFarmer) {
       const cheerSpots = [
-        // Bhains Colony Start Grid cheering crowd
         { u: 0.008, side: -1, extraLat: 3.4 },
         { u: 0.013, side: 1, extraLat: 3.5 },
         { u: 0.018, side: -1, extraLat: 3.6 },
         { u: 0.022, side: 1, extraLat: 3.4 },
         { u: 0.028, side: -1, extraLat: 3.8 },
         { u: 0.032, side: 1, extraLat: 3.7 },
-        // Doodh Mandi Finish Line cheering crowd
         { u: 0.962, side: -1, extraLat: 3.6 },
         { u: 0.968, side: 1, extraLat: 3.6 },
         { u: 0.974, side: -1, extraLat: 3.4 },
@@ -782,27 +844,26 @@ export class EnvironmentProps {
         { u: 0.990, side: 1, extraLat: 3.5 },
       ];
 
+      const cheerPlacements = [];
       cheerSpots.forEach((cs, idx) => {
         const f = this.track.getFrameAt(cs.u);
         const lat = cs.side * (this.track.roadHalfWidth + cs.extraLat);
         const pos = f.pos.clone().addScaledVector(f.right, lat);
         const gy = this.track.getTerrainY(cs.u, lat);
-        // Face inward toward the track road!
         const yaw = Math.atan2(f.tangent.x, f.tangent.z) + (cs.side > 0 ? Math.PI * 0.5 : -Math.PI * 0.5);
-        const farmer = realFarmer.clone(true);
-        farmer.position.set(pos.x, gy - 0.01, pos.z);
-        farmer.rotation.y = yaw;
-        enableShadowsOnly(farmer);
-        this.group.add(farmer);
+        cheerPlacements.push({ x: pos.x, y: gy - 0.01, z: pos.z, yaw, scale: 1.0 });
         this.addRectAO(pos.x, gy, pos.z, yaw, 0.95, 0.95);
         this._cheeringFarmers.push({
-          mesh: farmer,
+          x: pos.x,
+          z: pos.z,
+          yaw,
           baseY: gy - 0.01,
           freq: 5.2 + (idx % 4) * 0.85,
           phase: idx * 1.37,
           amp: 0.14 + (idx % 3) * 0.04,
         });
       });
+      this._cheeringFarmerInst = this.addInstancedGLB(realFarmer, cheerPlacements, false, true);
     }
 
     if (realBuffalo || realCow) return;

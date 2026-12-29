@@ -311,29 +311,31 @@ export class TruckLights {
         [anchors.Anchor_Headlight_R,  0.74, 0.88, -2.52],
       ];
 
+      pivot.updateMatrixWorld(true);
+      const tmpW = new THREE.Vector3();
       for (const [anc, fx, fy, fz] of hlAnchors) {
         const beam = new THREE.Mesh(beamGeo, beamMat);
-        if (anc && r.truck.isFlippedZ) {
-          beam.rotation.y = Math.PI;
-          beam.rotation.x = 0.065;
-        } else {
-          beam.rotation.x = -0.065; // Slight downward road angle along native -Z forward
-        }
+        // Always mount directly on bodyPivot facing strictly forward (-Z) so Blender Empty rotations
+        // NEVER aim volumetric headlight cones straight up into the sky!
+        beam.rotation.x = -0.065;
         beam.renderOrder = 3;
 
         const flare = new THREE.Sprite(flareMat);
-        flare.scale.set(0.95, 0.95, 1);
+        flare.scale.set(0.92, 0.92, 1);
         flare.renderOrder = 4;
 
+        let lx = fx, ly = fy, lz = fz;
         if (anc) {
-          anc.add(beam);
-          anc.add(flare);
-        } else {
-          beam.position.set(fx, fy, fz);
-          flare.position.set(fx, fy, fz - 0.04);
-          pivot.add(beam);
-          pivot.add(flare);
+          anc.getWorldPosition(tmpW);
+          pivot.worldToLocal(tmpW);
+          lx = tmpW.x;
+          ly = THREE.MathUtils.clamp(tmpW.y, 0.55, 1.35);
+          lz = Math.min(tmpW.z, -2.15);
         }
+        beam.position.set(lx, ly, lz);
+        flare.position.set(lx, ly, lz - 0.04);
+        pivot.add(beam);
+        pivot.add(flare);
         this.beamObjects.push(beam, flare);
       }
 

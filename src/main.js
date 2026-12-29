@@ -33,7 +33,7 @@ engine.scene.add(track.group);
 const envProps = new EnvironmentProps(engine, track);
 engine.scene.add(envProps.group);
 
-const traffic = new TrafficManager(engine, track, 36);
+const traffic = new TrafficManager(engine, track, 24);
 engine.scene.add(traffic.group);
 
 const sketchfab = new SketchfabLoader(engine);
@@ -50,7 +50,22 @@ engine.scene.add(weapons.group);
 const combatPhysics = new KarachiTruckCombatPhysics(engine.scene, {
   gravity: -22.0,
   groundY: 0.0,
-  onCanSpilled: () => audio.playCanClang(0.75),
+  getGroundY: (pos) => {
+    // Sample nearest spline road elevation so falling milk cans & puddles land FLUSH on Zone 1 hills & Zone 3 asphalt!
+    const uApprox = THREE.MathUtils.clamp(-pos.z / 2620, 0, 1);
+    const f = track.getFrameAt(uApprox);
+    return f.pos.y + 0.04;
+  },
+  onCanSpilled: (st) => {
+    audio.playCanClang(0.8);
+    if (player && st === player.combatState) {
+      player.cansRemaining = Math.max(0, st.cansRemaining);
+      player.spilledCans = (player.spilledCans || 0) + 1;
+      // Visually remove one silver milk can from the Mazda rack as cans are tossed/spilled!
+      const visCan = player.truck.cans.find((c) => c.visible);
+      if (visCan) visCan.visible = false;
+    }
+  },
   onCannonHit: (victimState, ownerId) => {
     const victim = allRacers.find((r) => r.combatState === victimState);
     if (!victim) return;
@@ -647,6 +662,9 @@ function openMapView() {
   state.prevScreen = state.screen;
   state.screen = 'MAP_VIEW';
   mapBeaconGroup.visible = true;
+  for (const r of allRacers) {
+    if (r?.truck?.root) r.truck.root.visible = true;
+  }
   if (engine.scene.fog && 'density' in engine.scene.fog) {
     state.savedFogDensity = engine.scene.fog.density;
     engine.scene.fog.density = 0.00022;
@@ -722,6 +740,25 @@ function triggerPrimaryFire() {
   const wId = player.overdriveTimer > 0 ? 'TWIN_GUNS' : state.primaryWeapon;
   const cd = player.overdriveTimer > 0 ? 0.09 : PRIMARY_WEAPONS[wId].cooldown;
   if (player.primaryCooldown > 0) return;
+
+  // In MILK_CAN_TOSS mode, check remaining cans and toss a REAL tumbling Milk Can + pop-off Lid + Milk Puddle from Anchor_Tailgate!
+  if (wId === 'MILK_CAN_TOSS') {
+    if (player.combatState && player.combatState.cansRemaining <= 0) {
+      player.primaryCooldown = 0.65;
+      hud.showToast('🥛 OUT OF MILK CANS! Grab a Track Crate to Restock!', 'warn');
+      return;
+    }
+    player.primaryCooldown = cd;
+    if (player.combatState) {
+      const lateralThrow = (player.steerSmooth || 0) * -2.8 + (Math.random() - 0.5) * 1.4;
+      combatPhysics.spawnFallingMilkCan(player.combatState, Math.max(12, player.speed), lateralThrow);
+      player.cansRemaining = player.combatState.cansRemaining;
+    }
+    // Also lob forward arcing milk can at rival ahead so FIRE [F] hits both ahead and behind!
+    weapons.firePrimary(player, wId, allRacers, true, (m, k) => hud.showToast(m, k));
+    return;
+  }
+
   player.primaryCooldown = cd;
 
   // Fire physical Roof Milk-Cannon shot from Anchor_RoofTurret auto-aiming at nearest rival ahead!
@@ -899,7 +936,8 @@ function resolveTruckCollisions() {
         }
         if (a !== player) {
           a.applyImpulse(push * (heavyRam ? 7.2 : 4.0), heavyRam ? 0.74 : 0.90, heavyRam ? 1.3 : 0.5);
-          const aiDmg = heavyRam ? 24 : Math.min(14, 5 + relSpd * 0.9);
+          // Protect rivals from instant start-grid pileup wrecks in the first 7 seconds
+          const aiDmg = nowSec < 7.0 ? 4 : (heavyRam ? 24 : Math.min(14, 5 + relSpd * 0.9));
           const wrecked = a.takeDamage?.(aiDmg, push, false);
           if (wrecked) {
             damageVfx.spawnExplosion(contactPos, 1.2);
@@ -913,7 +951,7 @@ function resolveTruckCollisions() {
         }
         if (b !== player) {
           b.applyImpulse(-push * (heavyRam ? 7.2 : 4.0), heavyRam ? 0.74 : 0.90, heavyRam ? 1.3 : 0.5);
-          const aiDmg = heavyRam ? 24 : Math.min(14, 5 + relSpd * 0.9);
+          const aiDmg = nowSec < 7.0 ? 4 : (heavyRam ? 24 : Math.min(14, 5 + relSpd * 0.9));
           const wrecked = b.takeDamage?.(aiDmg, -push, false);
           if (wrecked) {
             damageVfx.spawnExplosion(contactPos, 1.2);
@@ -1204,6 +1242,9 @@ function animate() {
 
       for (const ai of aiRacers) {
         ai.update(dt, player.u, allRacers, raceElapsed, racing, traffic.vehicles);
+        // Distance-cull far-behind / far-ahead rival meshes during racing to keep Draw Calls ultra-low (< 180 DC!)
+        const relM = (ai.u - player.u) * track.totalLength;
+        ai.truck.root.visible = relM > -35 && relM < 185;
       }
 
       if (racing) {
@@ -1235,11 +1276,27 @@ function animate() {
           aiRacers,
           (racer, spec, isPl) => {
             racer.heldSpecial = spec;
-            if (isPl) hud.showToast(`PICKED UP: ${spec.icon} ${spec.label} [G]`, 'bonus');
+            if (isPl && player.combatState) {
+              player.combatState.cansRemaining = Math.min(24, player.combatState.cansRemaining + 6);
+              player.cansRemaining = player.combatState.cansRemaining;
+              let shown = 0;
+              for (const c of player.truck.cans) {
+                if (!c.visible && shown < 6) {
+                  c.visible = true;
+                  shown++;
+                }
+              }
+              hud.showToast(`PICKED UP: ${spec.icon} ${spec.label} [G] (+6 Cans!)`, 'bonus');
+            }
           },
           (racer, isPl) => {
             if (isPl) {
               player.heal(35);
+              if (player.combatState) {
+                player.combatState.cansRemaining = Math.min(24, player.combatState.cansRemaining + 8);
+                player.cansRemaining = player.combatState.cansRemaining;
+                for (const c of player.truck.cans) c.visible = true;
+              }
               audio.playRepairChime();
               hud.showDamagePopup('+35 HP 🔧', 'heal');
               hud.showToast(`🔧 ROADSIDE MECHANIC REPAIR! Health: ${Math.round(player.health)}%`, 'bonus');
@@ -1285,8 +1342,10 @@ function animate() {
             hud.showToast('🥛 SLIPPED ON SPILLED MILK PUDDLE!', 'hit');
           }
           if (player.truck.bodyPivot && player.rolloverTimer <= 0) {
-            player.truck.bodyPivot.rotation.z += player.combatState.rollAngle * 0.45;
-            player.truck.bodyPivot.rotation.x += player.combatState.pitchAngle * 0.45;
+            const extraRoll = THREE.MathUtils.clamp(player.combatState.rollAngle * 0.32, -0.12, 0.12);
+            player.truck.bodyPivot.rotation.z += extraRoll;
+            player.truck.bodyPivot.position.y += Math.abs(Math.sin(extraRoll)) * 1.04;
+            player.truck.bodyPivot.rotation.x += THREE.MathUtils.clamp(player.combatState.pitchAngle * 0.35, -0.06, 0.06);
           }
           allCombatStates.push(player.combatState);
         }
@@ -1305,8 +1364,10 @@ function animate() {
             ai.spinoutTimer = Math.max(ai.spinoutTimer, ai.combatState.slipTimer * 0.8);
           }
           if (ai.truck.bodyPivot && ai.rolloverTimer <= 0) {
-            ai.truck.bodyPivot.rotation.z += ai.combatState.rollAngle * 0.55;
-            ai.truck.bodyPivot.rotation.x += ai.combatState.pitchAngle * 0.4;
+            const extraRoll = THREE.MathUtils.clamp(ai.combatState.rollAngle * 0.32, -0.12, 0.12);
+            ai.truck.bodyPivot.rotation.z += extraRoll;
+            ai.truck.bodyPivot.position.y += Math.abs(Math.sin(extraRoll)) * 1.04;
+            ai.truck.bodyPivot.rotation.x += THREE.MathUtils.clamp(ai.combatState.pitchAngle * 0.3, -0.05, 0.05);
           }
           allCombatStates.push(ai.combatState);
         }

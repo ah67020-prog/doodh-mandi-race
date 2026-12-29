@@ -142,13 +142,13 @@ export class DamageEffects {
       rot: 0,
     }));
 
-    // 3. Thick Dark Hood Fire / Engine Damage Smoke Plumes
+    // 3. Soft Billowing Hood Fire / Engine Damage Smoke Plumes
     const smokeGeo = new THREE.PlaneGeometry(1, 1);
     const smokeMat = new THREE.MeshBasicMaterial({
       map: createDarkSmokeTexture(),
       color: 0xffffff,
       transparent: true,
-      opacity: 0.84,
+      opacity: 0.48,
       depthWrite: false,
     });
     this.smokeMesh = new THREE.InstancedMesh(smokeGeo, smokeMat, maxSmoke);
@@ -368,66 +368,66 @@ export class DamageEffects {
       const rolling = (r.rolloverTimer || 0) > 0;
       // Fire ONLY at the very end of health (<= 15% HP) or during a fatal rollover wreck!
       const onFire = rolling || hp <= 15 || ((r.fireTimer || 0) > 0 && hp <= 20);
-      // Progressive smoke ladder: light radiator steam below 55%, thick dark charcoal smoke below 28%
-      const heavySmoke = onFire || hp <= 28;
-      const smoking = heavySmoke || hp <= 55 || (r.stallTimer || 0) > 0;
+      // Progressive smoke ladder: light pale radiator steam below 45%, darker smoke below 25%, fire <= 15%!
+      const heavySmoke = onFire || hp <= 25;
+      const smoking = heavySmoke || hp <= 45 || (r.stallTimer || 0) > 0;
 
-      // Engine hood seam point (front of cab)
+      // Engine radiator grill / front hood seam point
       const hoodPos = this._tmpPos.copy(r.worldPos);
       if (r.tangent) {
-        hoodPos.addScaledVector(r.tangent, 1.65);
+        hoodPos.addScaledVector(r.tangent, 2.05);
       }
-      hoodPos.y += 1.38;
+      hoodPos.y += 1.25;
 
-      // Realistic slipstream velocity: moving truck blows smoke & flames smoothly backward over the cab!
+      // Realistic slipstream velocity: moving truck blows smoke & flames cleanly backward!
       const truckSpd = r.speed || 0;
-      const slipX = r.tangent ? -r.tangent.x * truckSpd * 0.36 : 0;
-      const slipZ = r.tangent ? -r.tangent.z * truckSpd * 0.36 : 0;
+      const slipX = r.tangent ? -r.tangent.x * truckSpd * 0.48 : 0;
+      const slipZ = r.tangent ? -r.tangent.z * truckSpd * 0.48 : 0;
 
-      if (onFire && Math.random() < dt * (rolling ? 34 : 24)) {
+      if (onFire && Math.random() < dt * (rolling ? 28 : 20)) {
         // Multi-layered realistic fire: hot yellow-white base core + licking orange-crimson tongues
         const hotCore = Math.random() < 0.38;
         this.spawnFlame(
           hoodPos.clone().add(
             new THREE.Vector3(
-              (Math.random() - 0.5) * 0.72,
-              (Math.random() - 0.2) * 0.28,
-              (Math.random() - 0.5) * 0.72
+              (Math.random() - 0.5) * 0.65,
+              (Math.random() - 0.2) * 0.24,
+              (Math.random() - 0.5) * 0.65
             )
           ),
           new THREE.Vector3(
-            slipX * 0.75 + (Math.random() - 0.5) * 1.0,
-            2.4 + Math.random() * 2.2,
-            slipZ * 0.75 + (Math.random() - 0.5) * 1.0
+            slipX * 0.75 + (Math.random() - 0.5) * 0.9,
+            2.2 + Math.random() * 1.8,
+            slipZ * 0.75 + (Math.random() - 0.5) * 0.9
           ),
-          hotCore ? 0.32 : 0.44,
-          hotCore ? 0.85 : 1.32,
-          hotCore ? 0.22 + Math.random() * 0.14 : 0.34 + Math.random() * 0.20,
+          hotCore ? 0.26 : 0.36,
+          hotCore ? 0.72 : 1.08,
+          hotCore ? 0.20 + Math.random() * 0.12 : 0.30 + Math.random() * 0.18,
           hotCore ? 0xfff0a6 : Math.random() < 0.55 ? 0xff6b00 : 0xd9260f
         );
       }
 
       if (smoking) {
-        const rate = onFire ? 22 : heavySmoke ? 13 : 6.5;
+        const rate = onFire ? 14 : heavySmoke ? 9 : 4.5;
         if (Math.random() < dt * rate) {
-          // Light pale radiator steam (55%-29%) -> thick dark grey/black oil smoke (<=28% / fire)
-          const shade = onFire ? 0.11 : heavySmoke ? 0.22 : 0.52;
+          // Pale steam (45%-26%) -> grey/charcoal engine smoke (<=25% / fire) — NEVER solid black ink blobs!
+          const shade = onFire ? 0.22 : heavySmoke ? 0.34 : 0.62;
           this.spawnSmoke(
             hoodPos.clone().add(
               new THREE.Vector3(
-                (Math.random() - 0.5) * 0.55,
-                0.28 + Math.random() * 0.2,
-                (Math.random() - 0.5) * 0.55
+                (Math.random() - 0.5) * 0.45,
+                0.20 + Math.random() * 0.16,
+                (Math.random() - 0.5) * 0.45
               )
             ),
             new THREE.Vector3(
-              slipX + (Math.random() - 0.5) * 1.1,
-              2.6 + Math.random() * 2.0,
-              slipZ + (Math.random() - 0.5) * 1.1
+              slipX + (Math.random() - 0.5) * 0.9,
+              1.9 + Math.random() * 1.4,
+              slipZ + (Math.random() - 0.5) * 0.9
             ),
-            onFire ? 0.48 : 0.36,
-            onFire ? 2.55 : heavySmoke ? 2.05 : 1.45,
-            onFire ? 1.15 + Math.random() * 0.45 : 0.85 + Math.random() * 0.35,
+            onFire ? 0.34 : 0.26,
+            onFire ? 1.55 : heavySmoke ? 1.32 : 1.05,
+            onFire ? 0.85 + Math.random() * 0.32 : 0.68 + Math.random() * 0.25,
             shade
           );
         }

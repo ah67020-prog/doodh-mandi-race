@@ -506,7 +506,12 @@ export class HUD {
 
     this.rankEl.textContent = `P${myRank}`;
     this.progPctEl.textContent = `${Math.round(player.u * 100)}%`;
-    this.spilledEl.textContent = `Cans: ${player.spilledCans}`;
+    const cansLeft = Math.max(0, Math.min(24, player.cansRemaining ?? 24));
+    this.spilledEl.textContent = `🥛 Cans: ${cansLeft}/24`;
+    this.spilledEl.style.color = cansLeft <= 0 ? '#f87171' : cansLeft <= 8 ? '#fb923c' : '#fde047';
+    if (this.primaryNameEl && this.primaryNameEl.textContent.includes('CAN')) {
+      this.primaryNameEl.textContent = `🥛 CAN TOSS (${cansLeft})`;
+    }
     this.kmhEl.textContent = String(player.speedKmh);
     if (this.gearEl) this.gearEl.textContent = player.gear === 'R' ? 'R' : `G${player.gear}`;
     if (this.rpmEl) {

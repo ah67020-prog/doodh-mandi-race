@@ -62,7 +62,7 @@ const CORE_TRAFFIC_ASSETS = [
     key: 'bike_70cc',
     type: 'bike',
     url: '/assets/models/traffic/bike_70cc.glb',
-    scale: [1.0, 1.0, 1.0],
+    scale: [1.35, 1.35, 1.35],
     rotY: 0,
     minSpd: 14,
     maxSpd: 20,
@@ -215,10 +215,10 @@ export class TrafficManager {
       const model = gltf.scene;
       model.scale.set(cfg.scale[0], cfg.scale[1], cfg.scale[2]);
       if (cfg.rotY) model.rotation.y = cfg.rotY;
-      // Preserve embedded materials & textures untouched — only enable shadows!
+      // Preserve embedded materials & textures untouched — ContactAO provides crisp ground shadows without doubling DC!
       model.traverse((o) => {
         if (o.isMesh) {
-          o.castShadow = true;
+          o.castShadow = false;
           o.receiveShadow = true;
         }
       });
@@ -464,8 +464,13 @@ export class TrafficManager {
 
   syncMesh(v) {
     const f = this.track.getFrameAt(v.u);
+    const fFront = this.track.getFrameAt(v.u + 0.0012);
+    const fBack = this.track.getFrameAt(v.u - 0.0012);
     const pos = f.pos.clone().addScaledVector(f.right, v.lateral);
-    v.mesh.position.set(pos.x, pos.y + 0.04, pos.z);
+    const roadY = Math.max(f.pos.y, fFront.pos.y, fBack.pos.y);
+    const gy = Math.max(roadY, this.track.getTerrainY(v.u, v.lateral));
+    pos.y = gy;
+    v.mesh.position.set(pos.x, gy + 0.055, pos.z);
 
     const lookDir = f.tangent.clone().multiplyScalar(v.dir);
     const target = pos.clone().add(lookDir);
@@ -569,7 +574,7 @@ export class TrafficManager {
       }
 
       const aheadSignedM = (v.u - player.u) * totalL;
-      v.mesh.visible = aheadSignedM > -22 && aheadSignedM < 135;
+      v.mesh.visible = aheadSignedM > -14 && aheadSignedM < 96;
       if (v.mesh.visible) this.syncMesh(v);
 
       const pLongDist = Math.abs(player.u - v.u) * totalL;
